@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
+    "test:e2e": "pnpm --filter @bugme/widget build && pnpm --filter @bugme/e2e test:e2e",
     "build": "pnpm -r run build"
   },
   "devDependencies": {
