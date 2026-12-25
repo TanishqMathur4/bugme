@@ -3,7 +3,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/coverage/**"] },
+  { ignores: [".github/**", "**/dist/**", "**/coverage/**", "**/*.bundled_*"] },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {

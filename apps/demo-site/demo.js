@@ -1,32 +1,22 @@
-const API_URL = "http://localhost:8787";
+const onClick = (id, handler) => document.getElementById(id).addEventListener("click", handler);
 
-const form = document.querySelector("#report-form");
-const button = form.querySelector("button");
-const status = document.querySelector("#status");
+onClick("throw", () => {
+  const cart = undefined;
+  cart.checkout();
+});
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  button.disabled = true;
-  status.textContent = "Sending…";
+onClick("reject", () => {
+  Promise.reject(new Error("Payment service did not answer"));
+});
 
-  try {
-    const response = await fetch(`${API_URL}/v1/reports`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: form.elements.message.value }),
-    });
-    const result = await response.json();
+onClick("log", () => {
+  // The fake token shows that query strings are removed before a report is sent.
+  console.error("Could not load %s", "https://shop.example/orders?token=demo-secret", { status: 500 });
+});
 
-    if (response.ok) {
-      status.textContent = `Sent. Report ID: ${result.id}`;
-      form.reset();
-    } else {
-      status.textContent = `${result.message} (request ${result.requestId})`;
-    }
-  } catch {
-    // The browser gives the same error for an offline API and a blocked origin.
-    status.textContent = `Could not reach the API at ${API_URL}. Check that it is running and allows ${location.origin}.`;
-  } finally {
-    button.disabled = false;
-  }
+// Shows that the page keeps working whatever happens to the widget or the API.
+let clicks = 0;
+onClick("count", () => {
+  clicks += 1;
+  document.getElementById("clicks").textContent = String(clicks);
 });

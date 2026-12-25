@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 
-const PORT = 5173;
+const PORT = Number(process.env.DEMO_PORT ?? 5173);
 
 // Only these files are served, so nothing else on disk can be requested.
 const FILES = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/demo.js": ["demo.js", "text/javascript; charset=utf-8"],
+  "/widget.js": ["../../packages/widget/dist/widget.js", "text/javascript; charset=utf-8"],
 };
 
 createServer(async (request, response) => {
