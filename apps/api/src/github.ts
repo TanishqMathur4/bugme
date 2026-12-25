@@ -1,7 +1,6 @@
-export interface Report {
-  id: string;
-  message: string;
-}
+import type { CapturedError, CreateReportRequest, ReportContext } from "@bugme/shared";
+
+export type Report = CreateReportRequest & { id: string };
 
 export type CreateIssue = (report: Report) => Promise<void>;
 
@@ -49,10 +48,37 @@ export function issueTitle(message: string): string {
     : firstLine;
 }
 
-/** Puts the message in a code block, so @mentions, links and images in it do nothing. */
-export function issueBody(report: Report): string {
-  const backtickRuns = report.message.match(/`+/g) ?? [];
+export function issueBody({ id, message, context }: Report): string {
+  const parts = [codeBlock(message)];
+  if (context) {
+    parts.push("### Context", codeBlock(contextText(context)));
+    if (context.errors.length > 0) {
+      parts.push(
+        `### Recent errors (${context.errors.length}, oldest first)`,
+        codeBlock(context.errors.map(errorText).join("\n\n")),
+      );
+    }
+  }
+  parts.push(`BugMe report ID: \`${id}\``);
+  return parts.join("\n\n");
+}
+
+function contextText({ url, userAgent, viewport }: ReportContext): string {
+  return [
+    `Page:     ${url}`,
+    `Browser:  ${userAgent}`,
+    `Viewport: ${viewport.width} x ${viewport.height}`,
+  ].join("\n");
+}
+
+function errorText({ time, type, message, stack }: CapturedError): string {
+  return `[${time}] ${type}: ${message}${stack ? `\n${stack}` : ""}`;
+}
+
+/** Everything a visitor sends goes in a code block, so @mentions, links and images do nothing. */
+function codeBlock(text: string): string {
+  const backtickRuns = text.match(/`+/g) ?? [];
   const longest = Math.max(0, ...backtickRuns.map((run) => run.length));
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${report.message}\n${fence}\n\nBugMe report ID: \`${report.id}\``;
+  return `${fence}text\n${text}\n${fence}`;
 }

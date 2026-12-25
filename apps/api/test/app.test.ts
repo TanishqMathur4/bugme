@@ -32,7 +32,7 @@ test("files a valid report and returns its ID", async () => {
 test.each([
   ["bad JSON", "{"],
   ["an empty message", JSON.stringify({ message: "" })],
-  ["an oversized body", JSON.stringify({ message: "x".repeat(70_000) })],
+  ["an oversized body", JSON.stringify({ message: "x".repeat(300_000) })],
 ])("rejects %s", async (_name, body) => {
   const { issue, post } = setup();
   const response = await post(body);

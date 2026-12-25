@@ -19,7 +19,8 @@ interface AppOptions {
 
 type AppEnv = { Variables: { requestId: string } };
 
-const MAX_BODY_BYTES = 64 * 1024;
+// Room for the longest valid report, even when every character takes several bytes.
+const MAX_BODY_BYTES = 256 * 1024;
 
 export function createApp({
   allowedOrigins,
@@ -72,12 +73,16 @@ export function createApp({
 
       const parsed = createReportSchema.safeParse(body);
       if (!parsed.success) {
-        const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+        const message = parsed.error.issues
+          .map((issue) =>
+            issue.path[0] === "context" ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
+          )
+          .join("; ");
         return fail(c, "invalid_request", message);
       }
 
       const id = `rep_${randomUUID()}`;
-      await createIssue({ id, message: parsed.data.message });
+      await createIssue({ id, ...parsed.data });
       return c.json<CreateReportResponse>({ id }, 201);
     },
   );
