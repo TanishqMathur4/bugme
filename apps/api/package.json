@@ -1,0 +1,21 @@
+{
+  "name": "@bugme/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@bugme/shared": "workspace:*",
+    "@hono/node-server": "^2.2.0",
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.16"
+  }
+}
