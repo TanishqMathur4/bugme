@@ -1,0 +1,7 @@
+{
+  "name": "@bugme/demo-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "node serve.mjs" }
+}

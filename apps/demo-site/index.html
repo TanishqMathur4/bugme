@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BugMe demo site</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; }
+      label { display: block; font-weight: 600; }
+      textarea { box-sizing: border-box; width: 100%; margin: 0.5rem 0; padding: 0.5rem; font: inherit; }
+      button { padding: 0.5rem 1rem; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>BugMe demo site</h1>
+    <form id="report-form">
+      <label for="message">What went wrong?</label>
+      <textarea id="message" name="message" rows="5" maxlength="5000" required></textarea>
+      <button type="submit">Send report</button>
+      <p id="status" role="status"></p>
+    </form>
+    <script type="module" src="/demo.js"></script>
+  </body>
+</html>
