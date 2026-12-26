@@ -1,0 +1,65 @@
+# Runs everything: docker compose up --build
+# Ports are open to this machine only.
+x-app: &app
+  build: .
+  image: bugme
+  env_file:
+    - path: apps/api/.env
+      required: false
+  environment: &environment
+    DATABASE_URL: postgres://bugme:bugme@postgres:5432/bugme
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: bugme
+      POSTGRES_PASSWORD: bugme
+    ports:
+      - "127.0.0.1:5433:5432" # 5433, so it does not clash with a Postgres you already run
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, because the first start briefly runs a server without it.
+      test: pg_isready -h 127.0.0.1 -U bugme
+      interval: 2s
+      retries: 30
+
+  setup:
+    <<: *app
+    command: node apps/api/dist/setup.js
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: node apps/api/dist/index.js
+    environment:
+      <<: *environment
+      HOST: 0.0.0.0
+      PORT: 8787
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: node apps/api/dist/worker.js
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  demo-site:
+    build: .
+    image: bugme
+    command: node apps/demo-site/serve.mjs
+    environment:
+      HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:5173:5173"
+
+volumes:
+  postgres-data:

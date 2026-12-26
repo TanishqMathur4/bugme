@@ -12,6 +12,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bugme
+          POSTGRES_PASSWORD: bugme
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U bugme" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6 # version comes from packageManager in package.json
@@ -24,4 +32,35 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm test:e2e # uses the Chrome that comes with the runner
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write settings that never reach GitHub
+        run: printf 'GITHUB_OWNER=ci\nGITHUB_REPO=ci\nGITHUB_TOKEN=ci\nGITHUB_API_URL=http://localhost:9\n' > apps/api/.env
+      - run: docker compose up --build --detach
+      - name: Send a report through the running services
+        run: |
+          request() { curl --silent --show-error --fail-with-body --retry 20 --retry-delay 1 --retry-all-errors "$@"; }
+          request http://localhost:5173/widget.js > /dev/null
+          request -H 'Authorization: Bearer pk_test_demo' http://localhost:8787/v1/config | grep '"enabled":true'
+          request -H 'Authorization: Bearer pk_test_demo' -H 'Idempotency-Key: ci' -d '{"message":"CI"}' http://localhost:8787/v1/reports | grep rep_
+          for i in $(seq 20); do docker compose logs worker | grep -q '"attempts":1' && exit 0; sleep 1; done
+          echo "The worker did not pick up the report"; exit 1
+      - if: failure()
+        run: docker compose ps --all && docker compose logs

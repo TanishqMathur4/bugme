@@ -1,29 +1,51 @@
 # BugMe
 
-An embeddable widget that turns "it's broken" into a GitHub issue. Early work in progress: today a widget on a demo page sends a report with recent errors and browser details to an API, which creates the issue.
+An embeddable widget that turns "it's broken" into a GitHub issue. Early work in progress: a widget on a demo page sends a report with recent errors and browser details, and a worker files it as an issue.
 
-**Run it on your own machine only.** The API has no project keys or rate limits yet.
+**Run it on your own machine only.** It is not ready to deploy yet.
 
-## Setup
+## Run everything with Docker
 
-You need Node 22.12 or newer, and a private GitHub repo for test issues.
+You need Docker, and a private GitHub repo for test issues.
 
 ```sh
-corepack enable pnpm
-pnpm install
-cp apps/api/.env.example apps/api/.env   # then fill in the empty values
-pnpm dev
+cp apps/api/.env.example apps/api/.env   # then fill in the repo and GitHub access
+docker compose up --build
 ```
 
 Open <http://localhost:5173>, break something and send a report.
 
-## Checks
+## Work on the code
 
-`pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e` also run in CI. The last one needs Google Chrome.
+You need Node 22.12 or newer.
+
+```sh
+corepack enable pnpm
+pnpm install
+docker compose up -d postgres
+pnpm dev   # stop the other Docker services first; they use the same ports
+```
+
+`pnpm lint`, `pnpm typecheck`, `pnpm test` (needs the Postgres above), `pnpm build` and `pnpm test:e2e` (needs Google Chrome) also run in CI.
+
+## Closed issues
+
+To update a report when its issue closes, set `GITHUB_WEBHOOK_SECRET` in `apps/api/.env`, restart, and forward GitHub's webhooks to your machine:
+
+```sh
+gh extension install cli/gh-webhook
+gh webhook forward --repo=OWNER/REPO --events=issues --secret=YOUR_SECRET --url=http://localhost:8787/webhooks/github
+```
+
+## Turn the widget off remotely
+
+```sh
+docker compose exec postgres psql -U bugme -c "UPDATE projects SET enabled = false WHERE name = 'Demo'"
+```
 
 ## Layout
 
-- `apps/api`: Hono API; the only part that holds the GitHub token
+- `apps/api`: Hono API, the worker that files issues, and database migrations. Only the worker uses the GitHub credentials.
 - `apps/demo-site`: plain HTML page that breaks on purpose
 - `packages/widget`: browser widget: error capture, report form and sending
 - `packages/shared`: request schema, types and error codes
