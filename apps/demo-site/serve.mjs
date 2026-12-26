@@ -24,6 +24,6 @@ createServer(async (request, response) => {
     console.error(error);
     response.writeHead(500).end("Could not read the file");
   }
-}).listen(PORT, "127.0.0.1", () => {
+}).listen(PORT, process.env.HOST ?? "127.0.0.1", () => {
   console.log(`Demo site: http://localhost:${PORT}`);
 });

@@ -1,18 +1,32 @@
 import { createReportSchema, type CreateReportRequest } from "@bugme/shared";
 import { expect, test, type Page } from "@playwright/test";
 
-const API = "http://localhost:8787/v1/reports";
+const API = "http://localhost:8787";
+const ANSWER_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*, Authorization" };
+
+interface FakeApi {
+  /** Status for each report in turn. The last one repeats. */
+  statuses?: number[];
+  config?: { status?: number; json: object };
+}
 
 /** Answers in place of the API, and checks each report against the API's own schema. */
-async function fakeApi(page: Page, status = 201) {
+async function fakeApi(page: Page, { statuses = [201], config }: FakeApi = {}) {
   const reports: CreateReportRequest[] = [];
-  await page.route(API, async (route) => {
-    const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type" };
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    reports.push(createReportSchema.parse(route.request().postDataJSON()));
-    return route.fulfill({ status, headers, json: { id: "rep_test" } });
+  const keys: (string | undefined)[] = [];
+  await page.route(`${API}/v1/config`, (route) =>
+    route.fulfill({ headers: ANSWER_HEADERS, ...(config ?? { json: { enabled: true } }) }),
+  );
+  await page.route(`${API}/v1/reports`, async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: ANSWER_HEADERS });
+    expect(request.headers().authorization).toBe("Bearer pk_test_demo");
+    reports.push(createReportSchema.parse(request.postDataJSON()));
+    keys.push(request.headers()["idempotency-key"]);
+    const status = statuses[Math.min(reports.length, statuses.length) - 1] ?? 201;
+    return route.fulfill({ status, headers: ANSWER_HEADERS, json: { id: "rep_test" } });
   });
-  return reports;
+  return { reports, keys };
 }
 
 async function report(page: Page, message = "It broke") {
@@ -22,7 +36,7 @@ async function report(page: Page, message = "It broke") {
 }
 
 test("sends the message with errors and page details, without query strings", async ({ page }) => {
-  const reports = await fakeApi(page);
+  const { reports } = await fakeApi(page);
   await page.goto("/?token=page-secret#fragment-secret");
   await page.click("#throw");
   await page.click("#reject");
@@ -48,11 +62,12 @@ test("sends the message with errors and page details, without query strings", as
 test("the site keeps working when the API is offline", async ({ page }) => {
   const uncaught: Error[] = [];
   page.on("pageerror", (error) => uncaught.push(error));
-  await page.route(API, (route) => route.abort("connectionrefused"));
+  await page.route(`${API}/**`, (route) => route.abort("connectionrefused"));
   await page.goto("/");
   await report(page);
 
-  await expect(page.getByText("could not be sent")).toBeVisible();
+  // Three attempts, with waits in between.
+  await expect(page.getByText("could not be sent")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel("What went wrong?")).toHaveValue("It broke");
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.click("#count");
@@ -64,6 +79,7 @@ test("the site keeps working when the widget cannot load or start", async ({ pag
   const uncaught: Error[] = [];
   page.on("pageerror", (error) => uncaught.push(error));
 
+  await fakeApi(page);
   await page.route("**/widget.js", (route) => route.abort());
   await page.goto("/");
   await page.click("#count");
@@ -82,6 +98,7 @@ test("the site keeps working when the widget cannot load or start", async ({ pag
 });
 
 test("page styles and shortcuts do not affect the form", async ({ page }) => {
+  await fakeApi(page);
   await page.goto("/");
   await page.addStyleTag({
     content: "div, button, dialog, textarea { display: none !important; color: red !important; }",
@@ -99,18 +116,49 @@ test("page styles and shortcuts do not affect the form", async ({ page }) => {
 });
 
 test("init is safe to repeat, and destroy cleans up", async ({ page }) => {
+  await fakeApi(page);
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Report a bug" })).toBeVisible();
   const result = await page.evaluate(() => {
     const { BugMe } = window as unknown as {
-      BugMe: { init(options: { apiUrl: string }): { destroy(): void } };
+      BugMe: { init(options: object): { destroy(): void } };
     };
     const patched = console.error;
-    const first = BugMe.init({ apiUrl: "http://localhost:8787" });
-    const same = first === BugMe.init({ apiUrl: "http://localhost:8787" });
+    const first = BugMe.init({});
+    const same = first === BugMe.init({});
     const before = document.querySelectorAll("[data-bugme]").length;
     first.destroy();
     const after = document.querySelectorAll("[data-bugme]").length;
     return { same, before, after, restored: console.error !== patched };
   });
   expect(result).toEqual({ same: true, before: 1, after: 0, restored: true });
+});
+
+test("retries a failing API with the same idempotency key", async ({ page }) => {
+  const { reports, keys } = await fakeApi(page, { statuses: [503, 503, 201] });
+  await page.goto("/");
+  await report(page);
+  await expect(page.getByText("Report ID: rep_test")).toBeVisible({ timeout: 10_000 });
+  expect(reports).toHaveLength(3);
+  expect(keys[0]).toBeTruthy();
+  expect(new Set(keys).size).toBe(1);
+});
+
+test("the remote off switch hides the button", async ({ page }) => {
+  await fakeApi(page, { config: { json: { enabled: false } } });
+  const answered = page.waitForResponse(`${API}/v1/config`);
+  await page.goto("/");
+  await answered;
+  await page.click("#count");
+  await expect(page.locator("[data-bugme]")).toHaveCount(0);
+});
+
+test("a refused key hides the button and tells the developer why", async ({ page }) => {
+  await fakeApi(page, {
+    config: { status: 401, json: { code: "invalid_key", message: "Check projectKey.", requestId: "r1" } },
+  });
+  const warning = page.waitForEvent("console", (message) => message.type() === "warning");
+  await page.goto("/");
+  expect((await warning).text()).toBe("BugMe: Check projectKey. (invalid_key, request r1)");
+  await expect(page.locator("[data-bugme]")).toHaveCount(0);
 });
