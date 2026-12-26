@@ -8,17 +8,23 @@ import {
   MAX_USER_AGENT_LENGTH,
 } from "./limits.js";
 
+/** Text that Postgres can store: no null characters, and no halves of split emoji. */
+const text = (options?: { error: string }) =>
+  z
+    .string(options)
+    .overwrite((value) => value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\uFFFD"));
+
 const capturedErrorSchema = z.object({
   type: z.enum(["error", "unhandledrejection", "console.error"]),
-  message: z.string().max(MAX_ERROR_MESSAGE_LENGTH),
-  stack: z.string().max(MAX_ERROR_STACK_LENGTH).optional(),
+  message: text().max(MAX_ERROR_MESSAGE_LENGTH),
+  stack: text().max(MAX_ERROR_STACK_LENGTH).optional(),
   time: z.iso.datetime(),
 });
 
 const reportContextSchema = z.object({
   /** Page address without its query string or fragment. */
-  url: z.string().max(MAX_URL_LENGTH),
-  userAgent: z.string().max(MAX_USER_AGENT_LENGTH),
+  url: text().max(MAX_URL_LENGTH),
+  userAgent: text().max(MAX_USER_AGENT_LENGTH),
   viewport: z.object({
     width: z.number().nonnegative(),
     height: z.number().nonnegative(),
@@ -29,8 +35,7 @@ const reportContextSchema = z.object({
 
 /** Body of `POST /v1/reports`. */
 export const createReportSchema = z.object({
-  message: z
-    .string({ error: "message must be a string" })
+  message: text({ error: "message must be a string" })
     .trim()
     .min(1, "message must not be empty")
     .max(MAX_MESSAGE_LENGTH, `message must be at most ${MAX_MESSAGE_LENGTH} characters`),
@@ -40,6 +45,12 @@ export const createReportSchema = z.object({
 export type CapturedError = z.infer<typeof capturedErrorSchema>;
 export type ReportContext = z.infer<typeof reportContextSchema>;
 export type CreateReportRequest = z.infer<typeof createReportSchema>;
+
+/** Body of the `GET /v1/config` response. */
+export interface ConfigResponse {
+  /** False hides the widget: the remote off switch. */
+  enabled: boolean;
+}
 
 export interface CreateReportResponse {
   /** Report ID, also written in the body of the GitHub issue. */

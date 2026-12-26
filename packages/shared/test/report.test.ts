@@ -13,3 +13,8 @@ test.each([
 ])("rejects a message that is %s", (_name, body) => {
   expect(createReportSchema.safeParse(body).success).toBe(false);
 });
+
+test("removes characters that Postgres cannot store", () => {
+  const half = "\u{1F600}".slice(0, 1);
+  expect(createReportSchema.parse({ message: `a\0b${half} \u{1F600}` }).message).toBe("ab\uFFFD \u{1F600}");
+});

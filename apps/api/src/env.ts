@@ -1,44 +1,91 @@
-export interface Env {
-  githubToken: string;
-  githubOwner: string;
-  githubRepo: string;
-  allowedOrigins: string[];
-  port: number;
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+type Source = Record<string, string | undefined>;
+
+// The database that docker-compose.yml starts.
+const LOCAL_DATABASE_URL = "postgres://bugme:bugme@localhost:5433/bugme";
+
+/** Loads apps/api/.env if it exists. Works from src/ and dist/, whatever folder the command runs in. */
+function loadEnvFile(): void {
+  const file = fileURLToPath(new URL("../.env", import.meta.url));
+  if (existsSync(file)) process.loadEnvFile(file);
 }
 
-/** Reads settings, or throws one error listing every problem. Never includes values of secrets. */
-export function readEnv(source: Record<string, string | undefined>): Env {
-  const problems: string[] = [];
-
-  const required = (name: string): string => {
-    const value = source[name]?.trim() ?? "";
-    if (value === "") problems.push(`${name} is missing`);
-    return value;
-  };
-
-  const githubToken = required("GITHUB_TOKEN");
-  const githubOwner = required("GITHUB_OWNER");
-  const githubRepo = required("GITHUB_REPO");
-
-  const allowedOrigins = required("ALLOWED_ORIGINS")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter((origin) => origin !== "");
-  for (const origin of allowedOrigins) {
-    if (!URL.canParse(origin) || new URL(origin).origin !== origin) {
-      problems.push(`ALLOWED_ORIGINS has "${origin}", which should look like https://example.com`);
-    }
+/** Reads settings when a process starts, or stops it with a message about what to fix. */
+export function readOrExit<T>(read: (source: Source) => T): T {
+  loadEnvFile();
+  try {
+    return read(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
   }
+}
 
-  const port = Number(source.PORT?.trim() || "8787");
+export function readDatabaseUrl(source: Source): string {
+  return optional(source, "DATABASE_URL") ?? LOCAL_DATABASE_URL;
+}
+
+export function readApiEnv(source: Source) {
+  const port = Number(optional(source, "PORT") ?? "8787");
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    problems.push("PORT must be a number from 1 to 65535");
+    throw invalid(["PORT must be a number from 1 to 65535"]);
   }
+  return {
+    databaseUrl: readDatabaseUrl(source),
+    webhookSecret: optional(source, "GITHUB_WEBHOOK_SECRET"),
+    sentryDsn: optional(source, "SENTRY_DSN"),
+    // Only this machine can connect unless HOST says otherwise.
+    host: optional(source, "HOST") ?? "127.0.0.1",
+    port,
+  };
+}
 
-  if (problems.length > 0) {
-    throw new Error(
-      `Check apps/api/.env (copy .env.example if you have not yet):\n- ${problems.join("\n- ")}`,
-    );
+export type GitHubCredentials =
+  | { type: "app"; appId: string; privateKey: string }
+  | { type: "token"; token: string };
+
+export function readWorkerEnv(source: Source) {
+  return {
+    databaseUrl: readDatabaseUrl(source),
+    sentryDsn: optional(source, "SENTRY_DSN"),
+    githubApiUrl: optional(source, "GITHUB_API_URL") ?? "https://api.github.com",
+    github: readGitHubCredentials(source),
+  };
+}
+
+function readGitHubCredentials(source: Source): GitHubCredentials {
+  const appId = optional(source, "GITHUB_APP_ID");
+  const key = optional(source, "GITHUB_APP_PRIVATE_KEY");
+  if (appId && key) {
+    const privateKey = key.includes("BEGIN") ? key : Buffer.from(key, "base64").toString("utf8");
+    if (!privateKey.includes("PRIVATE KEY")) {
+      throw invalid(["GITHUB_APP_PRIVATE_KEY is not a private key. See .env.example for how to make it"]);
+    }
+    return { type: "app", appId, privateKey };
   }
-  return { githubToken, githubOwner, githubRepo, allowedOrigins, port };
+  if (appId || key) throw invalid(["GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY must be set together"]);
+
+  const token = optional(source, "GITHUB_TOKEN");
+  if (!token) throw invalid(["Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY, or GITHUB_TOKEN"]);
+  return { type: "token", token };
+}
+
+export function readDemoRepo(source: Source): { owner: string; repo: string } {
+  const owner = optional(source, "GITHUB_OWNER");
+  const repo = optional(source, "GITHUB_REPO");
+  if (!owner || !repo) throw invalid(["GITHUB_OWNER and GITHUB_REPO must name your test repo"]);
+  return { owner, repo };
+}
+
+function optional(source: Source, name: string): string | undefined {
+  return source[name]?.trim() || undefined;
+}
+
+/** Names settings but never includes their values, which may be secret. */
+function invalid(problems: string[]): Error {
+  return new Error(
+    `Check apps/api/.env (copy .env.example if you have not yet):\n- ${problems.join("\n- ")}`,
+  );
 }

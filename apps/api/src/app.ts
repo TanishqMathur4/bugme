@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createReportSchema,
   ERROR_STATUS,
+  type ConfigResponse,
   type CreateReportResponse,
   type ErrorCode,
   type ErrorResponse,
@@ -9,68 +10,117 @@ import {
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import type { CreateIssue } from "./github.js";
+import { createMiddleware } from "hono/factory";
+import type { Database } from "./db.js";
+import { LatencyRecorder } from "./latency.js";
+import { logError, logInfo } from "./log.js";
+import { RateLimiter } from "./rate-limit.js";
+import { applyIssueState, createReport, findProjectByPublicKey, type Project } from "./store.js";
+import { isValidSignature, issueEventSchema } from "./webhook.js";
 
 interface AppOptions {
-  allowedOrigins: string[];
-  createIssue: CreateIssue;
-  logError?: (entry: Record<string, unknown>) => void;
+  db: Database;
+  /** Without a secret, the webhook route is off. */
+  webhookSecret?: string | undefined;
+  clientIp?: (c: Context) => string;
+  /** Requests allowed per minute. */
+  limits?: { reportsPerIp: number; reportsPerProject: number; configPerIp: number };
+  reportLatency?: LatencyRecorder;
 }
 
-type AppEnv = { Variables: { requestId: string } };
+type AppEnv = { Variables: { requestId: string; project: Project } };
 
 // Room for the longest valid report, even when every character takes several bytes.
-const MAX_BODY_BYTES = 256 * 1024;
+const MAX_REPORT_BYTES = 256 * 1024;
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
+const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
 
 export function createApp({
-  allowedOrigins,
-  createIssue,
-  logError = (entry) => console.error(JSON.stringify(entry)),
+  db,
+  webhookSecret,
+  clientIp = () => "unknown",
+  limits = { reportsPerIp: 20, reportsPerProject: 100, configPerIp: 300 },
+  reportLatency = new LatencyRecorder(),
 }: AppOptions) {
   const app = new Hono<AppEnv>();
 
   app.use(async (c, next) => {
-    c.set("requestId", randomUUID());
+    const started = performance.now();
+    const requestId = randomUUID();
+    c.set("requestId", requestId);
     await next();
+    c.header("X-Request-Id", requestId);
+
+    const durationMs = performance.now() - started;
+    const { method, path } = c.req;
+    if (method === "POST" && path === "/v1/reports") reportLatency.add(durationMs);
+    logInfo("request", { requestId, method, path, status: c.res.status, durationMs: Math.round(durationMs) });
   });
 
-  // Answers preflight requests, and lets allowed sites read responses.
+  // A preflight request has no project key, so any site may ask. The project's own list of
+  // origins is checked on the real request, where the error can say which origin to add.
   app.use(
     "/v1/*",
     cors({
-      origin: (origin) => (allowedOrigins.includes(origin) ? origin : null),
-      allowMethods: ["POST"],
-      allowHeaders: ["Content-Type"],
+      origin: "*",
+      allowMethods: ["GET", "POST"],
+      allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
+      exposeHeaders: ["Retry-After", "X-Request-Id"],
       maxAge: 600,
     }),
   );
 
-  // CORS only stops a site from reading the response. This stops the request itself.
-  app.use("/v1/*", async (c, next) => {
-    const origin = c.req.header("Origin");
-    if (origin !== undefined && !allowedOrigins.includes(origin)) {
-      const message = `Add ${origin} to ALLOWED_ORIGINS to accept reports from it.`;
-      logError({ requestId: c.get("requestId"), code: "origin_not_allowed", message });
-      return fail(c, "origin_not_allowed", message);
+  const limitByIp = (perMinute: number) => {
+    const limiter = new RateLimiter(perMinute);
+    return createMiddleware<AppEnv>(async (c, next) => {
+      const wait = limiter.hit(clientIp(c));
+      return wait > 0 ? tooMany(c, wait) : next();
+    });
+  };
+
+  const requirePublicKey = createMiddleware<AppEnv>(async (c, next) => {
+    const key = /^Bearer (\S+)$/.exec(c.req.header("Authorization") ?? "")?.[1];
+    const project = key ? await findProjectByPublicKey(db, key) : undefined;
+    if (!project) {
+      return fail(c, "invalid_key", "Check projectKey. It should be an active public key, starting with pk_.");
     }
+    const origin = c.req.header("Origin");
+    if (origin !== undefined && !project.allowedOrigins.includes(origin)) {
+      return fail(c, "origin_not_allowed", `Add ${origin} to the project's allowed origins.`);
+    }
+    c.set("project", project);
     return next();
   });
 
+  app.get("/v1/config", limitByIp(limits.configPerIp), requirePublicKey, (c) =>
+    c.json<ConfigResponse>({ enabled: c.get("project").enabled }),
+  );
+
+  const projectLimiter = new RateLimiter(limits.reportsPerProject);
+
   app.post(
     "/v1/reports",
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: (c) => fail(c, "invalid_request", "The request body is too large."),
-    }),
+    limitByIp(limits.reportsPerIp),
+    requirePublicKey,
+    limitBody(MAX_REPORT_BYTES),
     async (c) => {
-      let body: unknown;
-      try {
-        body = JSON.parse(await c.req.text());
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        return fail(c, "invalid_request", "The request body must be valid JSON.");
+      const project = c.get("project");
+      if (!project.enabled) {
+        return fail(c, "project_disabled", "This project is not accepting reports.");
+      }
+      const wait = projectLimiter.hit(project.id);
+      if (wait > 0) return tooMany(c, wait);
+
+      const idempotencyKey = c.req.header("Idempotency-Key") ?? "";
+      if (idempotencyKey === "" || idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+        const message = `Send an Idempotency-Key header of 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} characters.`;
+        return fail(c, "invalid_request", message);
       }
 
+      const body = parseJson(await c.req.text());
+      if (body === undefined) {
+        return fail(c, "invalid_request", "The request body must be valid JSON.");
+      }
       const parsed = createReportSchema.safeParse(body);
       if (!parsed.success) {
         const message = parsed.error.issues
@@ -81,21 +131,61 @@ export function createApp({
         return fail(c, "invalid_request", message);
       }
 
-      const id = `rep_${randomUUID()}`;
-      await createIssue({ id, ...parsed.data });
-      return c.json<CreateReportResponse>({ id }, 201);
+      const { id, created } = await createReport(db, project.id, idempotencyKey, parsed.data);
+      return c.json<CreateReportResponse>({ id }, created ? 201 : 200);
     },
   );
+
+  if (webhookSecret) {
+    app.post("/webhooks/github", limitBody(MAX_WEBHOOK_BYTES), async (c) => {
+      const body = await c.req.text();
+      if (!isValidSignature(webhookSecret, body, c.req.header("X-Hub-Signature-256"))) {
+        return fail(c, "invalid_signature", "The signature does not match the webhook secret.");
+      }
+      const deliveryId = c.req.header("X-GitHub-Delivery");
+      if (c.req.header("X-GitHub-Event") !== "issues" || !deliveryId) return c.body(null, 204);
+
+      const event = issueEventSchema.safeParse(parseJson(body));
+      if (!event.success) {
+        return fail(c, "invalid_request", "Set the webhook's content type to application/json.");
+      }
+      const { issue, repository } = event.data;
+      const repo = { owner: repository.owner.login, repo: repository.name };
+      await applyIssueState(db, deliveryId, repo, issue.number, issue.state);
+      return c.body(null, 204);
+    });
+  }
 
   app.notFound((c) => fail(c, "not_found", "There is nothing at this address."));
 
   // The cause goes to the logs only. The browser gets a request ID to match it with.
   app.onError((error, c) => {
-    logError({ requestId: c.get("requestId"), code: "internal_error", message: error.message });
-    return fail(c, "internal_error", "The report could not be sent. Try again in a moment.");
+    logError(error, { requestId: c.get("requestId") });
+    return fail(c, "internal_error", "Something went wrong on our side. Try again in a moment.");
   });
 
   return app;
+}
+
+function limitBody(maxSize: number) {
+  return bodyLimit({
+    maxSize,
+    onError: (c) => fail(c, "invalid_request", "The request body is too large."),
+  });
+}
+
+/** The parsed value, or undefined if the text is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function tooMany(c: Context, seconds: number) {
+  c.header("Retry-After", String(seconds));
+  return fail(c, "rate_limited", `Too many requests. Try again in ${seconds} seconds.`);
 }
 
 function fail(c: Context, code: ErrorCode, message: string) {

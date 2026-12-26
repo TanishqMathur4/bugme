@@ -1,8 +1,12 @@
-/** Codes the API returns today, with their HTTP status. */
+/** Codes the API returns, with their HTTP status. */
 export const ERROR_STATUS = {
+  invalid_key: 401,
+  invalid_signature: 401,
   origin_not_allowed: 403,
+  project_disabled: 403,
   not_found: 404,
   invalid_request: 422,
+  rate_limited: 429,
   internal_error: 500,
 } as const;
 

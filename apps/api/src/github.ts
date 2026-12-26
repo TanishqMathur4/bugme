@@ -1,43 +1,79 @@
-import type { CapturedError, CreateReportRequest, ReportContext } from "@bugme/shared";
+import type { CapturedError, ReportContext } from "@bugme/shared";
+import type { GetToken } from "./github-auth.js";
+import type { Job, Repo } from "./store.js";
 
-export type Report = CreateReportRequest & { id: string };
+export type Report = Omit<Job["report"], "createdAt">;
 
-export type CreateIssue = (report: Report) => Promise<void>;
+export interface GitHub {
+  /** Creates the issue and returns its number. */
+  createIssue(repo: Repo, report: Report): Promise<number>;
+  /** Finds the issue an earlier attempt created, in case its response was lost. */
+  findIssue(repo: Repo, report: Job["report"]): Promise<number | undefined>;
+}
 
 interface GitHubOptions {
-  token: string;
-  owner: string;
-  repo: string;
+  getToken: GetToken;
+  apiUrl: string;
   fetch?: typeof fetch;
+}
+
+interface Issue {
+  number: number;
+  body: string | null;
 }
 
 const TITLE_LENGTH = 80;
 const TIMEOUT_MS = 10_000;
+const PAGE_SIZE = 100;
+const MAX_PAGES = 5;
 
-export function createGitHubIssues(options: GitHubOptions): CreateIssue {
-  const send = options.fetch ?? fetch;
-  const url = `https://api.github.com/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues`;
-
-  return async (report) => {
+export function createGitHub({ getToken, apiUrl, fetch: send = fetch }: GitHubOptions): GitHub {
+  const request = async (repo: Repo, query: string, expectedStatus: number, issue?: object) => {
+    const url = `${apiUrl}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/issues${query}`;
     const response = await send(url, {
-      method: "POST",
+      method: issue ? "POST" : "GET",
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${options.token}`,
+        Authorization: `Bearer ${await getToken(repo)}`,
         "Content-Type": "application/json",
         "User-Agent": "bugme-api",
         "X-GitHub-Api-Version": "2022-11-28",
       },
-      body: JSON.stringify({ title: issueTitle(report.message), body: issueBody(report) }),
+      ...(issue ? { body: JSON.stringify(issue) } : {}),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-
-    // Only 201 means "created". A renamed repo redirects, which can end in a misleading 200.
-    if (response.status !== 201) {
+    // Exact, because creating in a renamed repo redirects and can end in a misleading 200.
+    if (response.status !== expectedStatus) {
       const detail = (await response.text()).slice(0, 500);
       throw new Error(`GitHub answered ${response.status}: ${detail}`);
     }
+    return response.json();
   };
+
+  return {
+    async createIssue(repo, report) {
+      const issue = { title: issueTitle(report.message), body: issueBody(report) };
+      const created = (await request(repo, "", 201, issue)) as Issue;
+      return created.number;
+    },
+
+    async findIssue(repo, report) {
+      // A minute earlier than the report, in case GitHub's clock is behind ours.
+      const since = new Date(report.createdAt.getTime() - 60_000).toISOString();
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const query = `?state=all&sort=created&direction=desc&since=${since}&per_page=${PAGE_SIZE}&page=${page}`;
+        const issues = (await request(repo, query, 200)) as Issue[];
+        const match = issues.find((issue) => issue.body?.trimEnd().endsWith(reportIdLine(report.id)));
+        if (match) return match.number;
+        if (issues.length < PAGE_SIZE) return undefined;
+      }
+      return undefined;
+    },
+  };
+}
+
+function reportIdLine(id: string): string {
+  return `BugMe report ID: \`${id}\``;
 }
 
 export function issueTitle(message: string): string {
@@ -59,7 +95,7 @@ export function issueBody({ id, message, context }: Report): string {
       );
     }
   }
-  parts.push(`BugMe report ID: \`${id}\``);
+  parts.push(reportIdLine(id));
   return parts.join("\n\n");
 }
 

@@ -1,20 +1,24 @@
 import { createReportSchema } from "@bugme/shared";
 import * as limits from "@bugme/shared/limits";
 import { expect, test, vi } from "vitest";
-import { createGitHubIssues, issueBody, issueTitle } from "../src/github.js";
+import { createGitHub, issueBody, issueTitle } from "../src/github.js";
 
-function setup(response: Response) {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
-  const createIssue = createGitHubIssues({ token: "t0ken", owner: "octocat", repo: "test", fetch });
-  return { fetch, createIssue };
+const repo = { owner: "octocat", repo: "test" };
+
+function setup(...responses: Response[]) {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  for (const response of responses) fetch.mockResolvedValueOnce(response);
+  const github = createGitHub({ getToken: async () => "t0ken", apiUrl: "https://api.test", fetch });
+  return { fetch, github };
 }
 
-test("creates an issue in the configured repo", async () => {
-  const { fetch, createIssue } = setup(new Response("{}", { status: 201 }));
-  await createIssue({ id: "rep_1", message: "Checkout is broken\nNothing happens" });
+test("creates an issue in the project's repo and returns its number", async () => {
+  const { fetch, github } = setup(Response.json({ number: 7 }, { status: 201 }));
+  const report = { id: "rep_1", message: "Checkout is broken\nNothing happens" };
+  expect(await github.createIssue(repo, report)).toBe(7);
 
   const [url, init] = fetch.mock.calls[0] ?? [];
-  expect(url).toBe("https://api.github.com/repos/octocat/test/issues");
+  expect(url).toBe("https://api.test/repos/octocat/test/issues");
   expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer t0ken");
   const sent = JSON.parse(String(init?.body));
   expect(sent.title).toBe("Checkout is broken");
@@ -22,9 +26,19 @@ test("creates an issue in the configured repo", async () => {
   expect(sent.body).toContain("rep_1");
 });
 
-test.each([200, 401, 404, 500])("treats status %i as a failure", async (status) => {
-  const { createIssue } = setup(new Response("details", { status }));
-  await expect(createIssue({ id: "rep_1", message: "x" })).rejects.toThrow(String(status));
+test.each([200, 401, 404, 500])("treats status %i as a failure to create", async (status) => {
+  const { github } = setup(new Response("details", { status }));
+  await expect(github.createIssue(repo, { id: "rep_1", message: "x" })).rejects.toThrow(String(status));
+});
+
+test("finds an earlier issue by its report ID, looking past the first page", async () => {
+  const report = { id: "rep_1", message: "x", createdAt: new Date() };
+  const others = Array.from({ length: 100 }, (_, number) => ({ number, body: null }));
+  const { github } = setup(Response.json(others), Response.json([{ number: 500, body: issueBody(report) }]));
+  expect(await github.findIssue(repo, report)).toBe(500);
+
+  const { github: empty } = setup(Response.json([{ number: 1, body: "rep_1 is mentioned here" }]));
+  expect(await empty.findIssue(repo, report)).toBeUndefined();
 });
 
 test("shortens long titles", () => {

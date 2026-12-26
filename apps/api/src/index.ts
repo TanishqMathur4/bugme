@@ -1,32 +1,36 @@
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp } from "./app.js";
-import { readEnv, type Env } from "./env.js";
-import { createGitHubIssues } from "./github.js";
+import { connect } from "./db.js";
+import { readApiEnv, readOrExit } from "./env.js";
+import { LatencyRecorder } from "./latency.js";
+import { logInfo, startSentry } from "./log.js";
 
-// Works from both src/ and dist/, whatever folder the command runs in.
-const envFile = fileURLToPath(new URL("../.env", import.meta.url));
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+const env = readOrExit(readApiEnv);
+startSentry(env.sentryDsn);
 
-let env: Env;
-try {
-  env = readEnv(process.env);
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-}
-
+const db = connect(env.databaseUrl);
+const reportLatency = new LatencyRecorder();
 const app = createApp({
-  allowedOrigins: env.allowedOrigins,
-  createIssue: createGitHubIssues({
-    token: env.githubToken,
-    owner: env.githubOwner,
-    repo: env.githubRepo,
-  }),
+  db,
+  webhookSecret: env.webhookSecret,
+  reportLatency,
+  // The direct connection. Behind a proxy this is the proxy's address, so change it before deploying.
+  clientIp: (c) => getConnInfo(c).remote.address ?? "unknown",
 });
 
-// Reports need no key yet, so only this machine can reach the API.
-serve({ fetch: app.fetch, hostname: "127.0.0.1", port: env.port }, () => {
-  console.log(`API: http://localhost:${env.port} (issues go to ${env.githubOwner}/${env.githubRepo})`);
+const logLatency = setInterval(() => {
+  const summary = reportLatency.flush();
+  if (summary) logInfo("report_latency", summary);
+}, 60_000);
+
+const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port }, () => {
+  console.log(`API: http://localhost:${env.port}`);
 });
+
+const stop = () => {
+  clearInterval(logLatency);
+  server.close(() => void db.end());
+};
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);

@@ -1,36 +1,28 @@
 import { expect, test } from "vitest";
-import { readEnv } from "../src/env.js";
+import { readApiEnv, readDemoRepo, readWorkerEnv } from "../src/env.js";
 
-const valid = {
-  GITHUB_TOKEN: "secret-token",
-  GITHUB_OWNER: "octocat",
-  GITHUB_REPO: "bugme-test",
-  ALLOWED_ORIGINS: "http://localhost:5173, https://example.com",
-};
-
-test("reads settings and defaults the port", () => {
-  expect(readEnv(valid)).toEqual({
-    githubToken: "secret-token",
-    githubOwner: "octocat",
-    githubRepo: "bugme-test",
-    allowedOrigins: ["http://localhost:5173", "https://example.com"],
-    port: 8787,
-  });
+test("the API needs no settings, and listens on this machine only", () => {
+  expect(readApiEnv({})).toMatchObject({ host: "127.0.0.1", port: 8787, webhookSecret: undefined });
+  expect(() => readApiEnv({ PORT: "abc" })).toThrow("PORT");
 });
 
-test("names every missing setting", () => {
-  expect(() => readEnv({})).toThrow(
-    /GITHUB_TOKEN[^]*GITHUB_OWNER[^]*GITHUB_REPO[^]*ALLOWED_ORIGINS/,
-  );
+test("the worker uses the GitHub App when it is set up, otherwise the token", () => {
+  const pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n";
+  const app = { GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: Buffer.from(pem).toString("base64") };
+  expect(readWorkerEnv({ ...app, GITHUB_TOKEN: "t" }).github).toEqual({ type: "app", appId: "1", privateKey: pem });
+  expect(readWorkerEnv({ GITHUB_APP_ID: "", GITHUB_TOKEN: "t" }).github).toEqual({ type: "token", token: "t" });
 });
 
-test("rejects a bad origin without printing the token", () => {
+test("explains missing or wrong settings without printing secrets", () => {
+  expect(() => readWorkerEnv({})).toThrow("GITHUB_TOKEN");
+  expect(() => readWorkerEnv({ GITHUB_APP_ID: "1" })).toThrow("together");
+  expect(() => readDemoRepo({ GITHUB_OWNER: "octocat" })).toThrow("GITHUB_REPO");
   let message = "";
   try {
-    readEnv({ ...valid, ALLOWED_ORIGINS: "http://localhost:5173/" });
+    readWorkerEnv({ GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "my-secret-value" });
   } catch (error) {
     message = String(error);
   }
-  expect(message).toContain("ALLOWED_ORIGINS");
-  expect(message).not.toContain("secret-token");
+  expect(message).toContain("GITHUB_APP_PRIVATE_KEY");
+  expect(message).not.toContain("my-secret-value");
 });
