@@ -15,6 +15,7 @@
     "@bugme/shared": "workspace:*"
   },
   "devDependencies": {
+    "html2canvas-pro": "^2.8.1",
     "tsup": "^8.5.1"
   }
 }

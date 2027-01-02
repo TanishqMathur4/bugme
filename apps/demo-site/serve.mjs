@@ -7,6 +7,7 @@ const PORT = Number(process.env.DEMO_PORT ?? 5173);
 const FILES = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/demo.js": ["demo.js", "text/javascript; charset=utf-8"],
+  "/screenshot.js": ["../../packages/widget/dist/screenshot.js", "text/javascript; charset=utf-8"],
   "/widget.js": ["../../packages/widget/dist/widget.js", "text/javascript; charset=utf-8"],
 };
 

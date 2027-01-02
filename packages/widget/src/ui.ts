@@ -15,6 +15,11 @@ const template = `
     <label for="message">What went wrong?</label>
     <textarea id="message" rows="5" maxlength="${MAX_MESSAGE_LENGTH}" required></textarea>
     <p class="note">Your report includes this page's address, your browser, your window size and recent errors on the page.</p>
+    <div class="screenshot" hidden>
+      <p class="note" role="status"></p>
+      <div class="preview"></div>
+      <button class="secondary remove" type="button" hidden>Remove screenshot</button>
+    </div>
   </form>
   <p class="status" role="status"></p>
   <div class="actions">
@@ -24,8 +29,14 @@ const template = `
 </dialog>
 `;
 
-/** Adds the button and form to the page. `send` returns the report ID, or throws. */
-export function createUi(send: (message: string) => Promise<string>): Ui {
+/**
+ * Adds the button and form to the page. `send` returns the report ID, or throws.
+ * Without `takeScreenshot`, the form has no screenshot.
+ */
+export function createUi(
+  send: (message: string) => Promise<string>,
+  takeScreenshot?: () => Promise<HTMLCanvasElement>,
+): Ui {
   const host = document.createElement("div");
   host.setAttribute("data-bugme", "");
   // Inline and important, so page rules such as "div { display: none }" can't win.
@@ -46,6 +57,43 @@ export function createUi(send: (message: string) => Promise<string>): Ui {
   const close = find<HTMLButtonElement>(root, ".close");
   const submit = find<HTMLButtonElement>(root, ".submit");
 
+  const screenshot = find<HTMLElement>(root, ".screenshot");
+  const screenshotNote = find<HTMLElement>(screenshot, ".note");
+  const preview = find<HTMLElement>(screenshot, ".preview");
+  const remove = find<HTMLButtonElement>(screenshot, ".remove");
+
+  let screenshotRemoved = false; // stays removed until the report is sent
+  let latestCapture = 0;
+
+  const clearScreenshot = () => {
+    latestCapture++; // a capture still running is now out of date
+    preview.replaceChildren();
+    screenshot.hidden = remove.hidden = true;
+  };
+
+  const addScreenshot = async () => {
+    if (!takeScreenshot || screenshotRemoved) return;
+    clearScreenshot();
+    const thisCapture = latestCapture;
+    screenshot.hidden = false;
+    screenshotNote.textContent = "Taking a screenshot…";
+    try {
+      await nextPaint(); // drawing the page is slow, so let the form appear first
+      const canvas = await takeScreenshot();
+      if (thisCapture !== latestCapture) return;
+      canvas.removeAttribute("style");
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", "Screenshot of this page");
+      // The canvas itself, because a CSP can block image URLs made by scripts.
+      preview.replaceChildren(canvas);
+      screenshotNote.textContent = "Preview only: the screenshot is not sent yet. Form fields are masked.";
+      remove.hidden = false;
+    } catch {
+      // The report is still useful without an image.
+      if (thisCapture === latestCapture) clearScreenshot();
+    }
+  };
+
   const showForm = () => {
     form.hidden = submit.hidden = false;
     close.textContent = "Cancel";
@@ -57,6 +105,7 @@ export function createUi(send: (message: string) => Promise<string>): Ui {
     if (form.hidden) showForm();
     dialog.showModal();
     message.focus();
+    void addScreenshot();
   };
 
   const onSubmit = async () => {
@@ -66,6 +115,8 @@ export function createUi(send: (message: string) => Promise<string>): Ui {
     try {
       const id = await send(message.value);
       form.reset();
+      clearScreenshot();
+      screenshotRemoved = false;
       form.hidden = submit.hidden = true;
       close.textContent = "Close";
       status.textContent = `Thanks, your report was sent. Report ID: ${id}`;
@@ -78,6 +129,14 @@ export function createUi(send: (message: string) => Promise<string>): Ui {
 
   launcher.addEventListener("click", () => safely(open, undefined));
   close.addEventListener("click", () => safely(() => dialog.close(), undefined));
+  dialog.addEventListener("close", () => safely(clearScreenshot, undefined));
+  remove.addEventListener("click", () =>
+    safely(() => {
+      screenshotRemoved = true;
+      clearScreenshot();
+      message.focus(); // the focused button is gone
+    }, undefined),
+  );
   submit.addEventListener("click", () => void onSubmit().catch(() => undefined));
   form.addEventListener("submit", (event) => event.preventDefault());
 
@@ -90,7 +149,15 @@ export function createUi(send: (message: string) => Promise<string>): Ui {
   return { open, remove: () => host.remove() };
 }
 
-function find<T extends Element>(root: ShadowRoot, selector: string): T {
+/** Hidden tabs never paint, so this does not wait for long. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve));
+    setTimeout(resolve, 200);
+  });
+}
+
+function find<T extends Element>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
   if (!element) throw new Error(`BugMe: ${selector} is missing`);
   return element;

@@ -13,6 +13,8 @@ label { display: block; margin-bottom: 4px; font-weight: 600; }
 textarea { display: block; width: 100%; padding: 8px; border: 1px solid #6b7280; border-radius: 8px; background: #fff; resize: vertical; }
 p { margin: 8px 0 0; }
 .note { font-size: 14px; color: #4b5563; }
+.screenshot { margin-top: 16px; }
+.preview canvas { display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain; margin: 8px 0; border: 1px solid #d1d5db; border-radius: 8px; background: #f3f4f6; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 [hidden] { display: none; }
 `;

@@ -43,6 +43,16 @@ gh webhook forward --repo=OWNER/REPO --events=issues --secret=YOUR_SECRET --url=
 docker compose exec postgres psql -U bugme -c "UPDATE projects SET enabled = false WHERE name = 'Demo'"
 ```
 
+## Screenshots (preview only)
+
+Open <http://localhost:5173/?screenshots> to see a screenshot in the report form. It is not sent with the report yet, so the `screenshots` option is off by default.
+
+Form fields are masked, and iframes are left out. To hide anything else, add `data-bugme-hide` to it:
+
+```html
+<div data-bugme-hide>Account number: 1234</div>
+```
+
 ## Layout
 
 - `apps/api`: Hono API, the worker that files issues, and database migrations. Only the worker uses the GitHub credentials.

@@ -2,6 +2,7 @@ import type { CreateReportRequest } from "@bugme/shared";
 import { Api, createIdempotencyKey, RefusedError } from "./api.js";
 import { readContext } from "./context.js";
 import { captureErrors, ErrorBuffer } from "./errors.js";
+import { takeScreenshot } from "./load-screenshot.js";
 import { safely } from "./safely.js";
 import { createUi, type Ui } from "./ui.js";
 
@@ -10,6 +11,11 @@ export interface WidgetOptions {
   projectKey: string;
   /** Address of the BugMe API, such as https://api.example.com. */
   apiUrl: string;
+  /**
+   * Shows a masked screenshot of the page in the form. Off by default, because the image
+   * is only a preview for now: it is not sent with the report yet.
+   */
+  screenshots?: boolean;
 }
 
 export interface Widget {
@@ -35,7 +41,7 @@ export function init(options: WidgetOptions): Widget {
   return current ?? inactiveWidget;
 }
 
-function start({ projectKey, apiUrl }: WidgetOptions): Widget {
+function start({ projectKey, apiUrl, screenshots }: WidgetOptions): Widget {
   const api = new Api(apiUrl, projectKey);
   const buffer = new ErrorBuffer();
   let ui: Ui | undefined;
@@ -65,7 +71,7 @@ function start({ projectKey, apiUrl }: WidgetOptions): Widget {
   void Promise.all([shouldShow(api), documentReady()])
     .then(([show]) => {
       if (!show || destroyed) return;
-      ui = createUi(send);
+      ui = createUi(send, screenshots ? takeScreenshot : undefined);
       if (openWhenReady) ui.open();
     })
     .catch(() => undefined);
