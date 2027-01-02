@@ -87,7 +87,7 @@ bugme/
 | --- | --- | --- |
 | Widget | TypeScript, no framework | Keeps the bundle small |
 | Styling | Shadow DOM | The host site’s CSS mostly can’t leak in |
-| Screenshot | html2canvas, loaded on click | No permission prompt, no cost until used |
+| Screenshot | html2canvas-pro, loaded on click | No permission prompt, no cost until used. A maintained fork that handles modern CSS colours |
 | API | Node + Hono | Small and typed |
 | Validation | Zod, in `shared` | One schema for types and runtime checks |
 | Data and queue | Postgres | A `jobs` table avoids running a separate queue |
@@ -155,7 +155,7 @@ Every error returns `code`, `message`, `docsUrl` and `requestId`. The message sa
 
 ## Phases
 
-Each phase ends with something that works. Don’t start the next one until its “done when” test passes.
+Each phase ends with something that works. Don’t start the next one until its “done when” test passes. A ticked box means built, not yet tried by hand.
 
 ### Phase 0: Set up
 
@@ -163,8 +163,8 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 - [ ] Read the docs for Marker.io and Sentry’s feedback widget, and note what is clumsy to install or use
 - [ ] Check that the `@bugme` npm scope is free; if not, pick another scope and update the examples above
-- [ ] Create the pnpm workspace with strict TypeScript, linting and Vitest
-- [ ] Add a GitHub Actions workflow that type-checks, tests and builds every pull request
+- [x] Create the pnpm workspace with strict TypeScript, linting and Vitest
+- [x] Add a GitHub Actions workflow that type-checks, tests and builds every pull request
 
 **Done when:** the scope above is final, and CI passes on an empty build.
 
@@ -172,10 +172,10 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 **Concepts:** API design, client vs server, CORS
 
-- [ ] Build the demo page with a button, a text box and a submit call
-- [ ] Build `POST /v1/reports` with Zod validation
-- [ ] Create the issue with a GitHub token stored in a server environment variable
-- [ ] Handle CORS, including the preflight request
+- [x] Build the demo page with a button, a text box and a submit call
+- [x] Build `POST /v1/reports` with Zod validation
+- [x] Create the issue with a GitHub token stored in a server environment variable
+- [x] Handle CORS, including the preflight request
 
 **Done when:** clicking submit on the demo page creates a GitHub issue, and the token appears nowhere in the browser.
 
@@ -183,12 +183,12 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 **Concepts:** browser limits, fail open
 
-- [ ] Capture `error` and `unhandledrejection` events and `console.error` in a 20-item buffer
-- [ ] Add URL, browser and viewport; strip query strings, which can hold tokens
-- [ ] Move the UI into a Shadow DOM
-- [ ] Wrap every entry point so widget failures never reach the host page
-- [ ] Add Postgres, project keys, allowed origins and `GET /v1/config`
-- [ ] Run the API, Postgres and demo site together with Docker Compose, sending issues to a private test repo
+- [x] Capture `error` and `unhandledrejection` events and `console.error` in a 20-item buffer
+- [x] Add URL, browser and viewport; strip query strings, which can hold tokens
+- [x] Move the UI into a Shadow DOM
+- [x] Wrap every entry point so widget failures never reach the host page
+- [x] Add Postgres, project keys, allowed origins and `GET /v1/config`
+- [x] Run the API, Postgres and demo site together with Docker Compose, sending issues to a private test repo
 
 **Done when:** an error on the demo site arrives in GitHub with full context, and stopping the API leaves the site working normally.
 
@@ -196,12 +196,12 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 **Concepts:** idempotency, retries, rate limits, scopes, webhooks, observability
 
-- [ ] Add timeouts and retries with exponential backoff and jitter to the widget
-- [ ] Enforce idempotency keys and rate limits per project and per IP
-- [ ] Move issue creation into the worker, claiming jobs with `FOR UPDATE SKIP LOCKED`
-- [ ] Replace the personal token with a GitHub App, so each customer grants access to one repo
-- [ ] Verify the GitHub webhook signature and ignore delivery IDs already seen
-- [ ] Add Sentry, request IDs and p95 latency logging
+- [x] Add timeouts and retries with exponential backoff and jitter to the widget
+- [x] Enforce idempotency keys and rate limits per project and per IP
+- [x] Move issue creation into the worker, claiming jobs with `FOR UPDATE SKIP LOCKED`
+- [x] Replace the personal token with a GitHub App, so each customer grants access to one repo
+- [x] Verify the GitHub webhook signature and ignore delivery IDs already seen
+- [x] Add Sentry, request IDs and p95 latency logging
 
 **Done when:** automated tests show that 10 identical requests create one issue, a forged webhook is rejected, and a GitHub outage only delays the issue.
 
@@ -209,9 +209,9 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 **Concepts:** main thread, bundle size, short-lived credentials
 
-- [ ] Load the screenshot code only when the form opens
-- [ ] Mask all form inputs, and hide anything marked `data-bugme-hide`
-- [ ] Show a preview and let the user remove the image
+- [x] Load the screenshot code only when the form opens
+- [x] Mask all form inputs, and hide anything marked `data-bugme-hide`
+- [x] Show a preview and let the user remove the image
 - [ ] Upload to S3 with a presigned POST that expires in 5 minutes and limits size and type (a presigned PUT can’t enforce a maximum size)
 - [ ] Delete screenshots after 90 days with an S3 lifecycle rule
 
