@@ -1,10 +1,18 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { StorageOptions } from "./storage.js";
 
 type Source = Record<string, string | undefined>;
 
 // The database that docker-compose.yml starts.
 const LOCAL_DATABASE_URL = "postgres://bugme:bugme@localhost:5433/bugme";
+// The storage it starts, in place of S3. Not secret: it only listens on your machine.
+const LOCAL_STORAGE = {
+  bucket: "bugme-screenshots",
+  region: "us-east-1",
+  credentials: { accessKeyId: "bugme", secretAccessKey: "bugme-local" },
+  local: true,
+};
 
 /** Loads apps/api/.env if it exists. Works from src/ and dist/, whatever folder the command runs in. */
 function loadEnvFile(): void {
@@ -27,6 +35,16 @@ export function readDatabaseUrl(source: Source): string {
   return optional(source, "DATABASE_URL") ?? LOCAL_DATABASE_URL;
 }
 
+/** Uses your bucket if S3_BUCKET is set, otherwise the local stand-in. */
+export function readStorageOptions(source: Source): StorageOptions {
+  const endpoint = optional(source, "S3_ENDPOINT");
+  const bucket = optional(source, "S3_BUCKET");
+  if (!bucket) return { ...LOCAL_STORAGE, endpoint: endpoint ?? "http://localhost:7070" };
+  const region = optional(source, "S3_REGION");
+  if (!region) throw invalid(["S3_REGION must name the region of S3_BUCKET, such as us-east-1"]);
+  return { bucket, region, endpoint, local: false };
+}
+
 export function readApiEnv(source: Source) {
   const port = Number(optional(source, "PORT") ?? "8787");
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -34,6 +52,7 @@ export function readApiEnv(source: Source) {
   }
   return {
     databaseUrl: readDatabaseUrl(source),
+    storage: readStorageOptions(source),
     webhookSecret: optional(source, "GITHUB_WEBHOOK_SECRET"),
     sentryDsn: optional(source, "SENTRY_DSN"),
     // Only this machine can connect unless HOST says otherwise.
@@ -51,6 +70,8 @@ export function readWorkerEnv(source: Source) {
     databaseUrl: readDatabaseUrl(source),
     sentryDsn: optional(source, "SENTRY_DSN"),
     githubApiUrl: optional(source, "GITHUB_API_URL") ?? "https://api.github.com",
+    /** Where people who open an issue can reach the API. Screenshot links start with it. */
+    publicApiUrl: (optional(source, "PUBLIC_API_URL") ?? "http://localhost:8787").replace(/\/+$/, ""),
     github: readGitHubCredentials(source),
   };
 }

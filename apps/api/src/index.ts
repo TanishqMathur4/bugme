@@ -5,6 +5,7 @@ import { connect } from "./db.js";
 import { readApiEnv, readOrExit } from "./env.js";
 import { LatencyRecorder } from "./latency.js";
 import { logInfo, startSentry } from "./log.js";
+import { createStorage } from "./storage.js";
 
 const env = readOrExit(readApiEnv);
 startSentry(env.sentryDsn);
@@ -13,6 +14,7 @@ const db = connect(env.databaseUrl);
 const reportLatency = new LatencyRecorder();
 const app = createApp({
   db,
+  storage: createStorage(env.storage),
   webhookSecret: env.webhookSecret,
   reportLatency,
   // The direct connection. Behind a proxy this is the proxy's address, so change it before deploying.

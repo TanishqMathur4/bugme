@@ -40,6 +40,8 @@ export const createReportSchema = z.object({
     .min(1, "message must not be empty")
     .max(MAX_MESSAGE_LENGTH, `message must be at most ${MAX_MESSAGE_LENGTH} characters`),
   context: reportContextSchema.optional(),
+  /** True if an image will follow. The response then says where to upload it. */
+  screenshot: z.boolean().optional(),
 });
 
 export type CapturedError = z.infer<typeof capturedErrorSchema>;
@@ -52,7 +54,15 @@ export interface ConfigResponse {
   enabled: boolean;
 }
 
+/** A signed form upload: send the fields, then the image as `file`. */
+export interface ScreenshotUpload {
+  url: string;
+  fields: Record<string, string>;
+}
+
 export interface CreateReportResponse {
   /** Report ID, also written in the body of the GitHub issue. */
   id: string;
+  /** Only if the report is still waiting for its screenshot. */
+  upload?: ScreenshotUpload;
 }

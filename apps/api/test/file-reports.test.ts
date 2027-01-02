@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Database } from "../src/db.js";
 import { fileNextReport, retryDelay } from "../src/file-reports.js";
 import type { GitHub } from "../src/github.js";
-import { createReport } from "../src/store.js";
+import { completeScreenshot, createReport } from "../src/store.js";
 import { createProject, createTestDatabase } from "./database.js";
 
 let db: Database;
@@ -42,6 +42,22 @@ test("files a report once", async () => {
   expect(github.createIssue).toHaveBeenCalledOnce();
   expect(github.createIssue.mock.calls[0]?.[1]).toMatchObject({ id, message: "It broke" });
   expect(await state()).toMatchObject([{ status: "open", issue_number: 7, attempts: null }]);
+});
+
+test("includes the screenshot only if it was uploaded", async () => {
+  const github = fakeGitHub();
+  const report = { message: "It broke", screenshot: true };
+  const { id } = await createReport(db, projectId, "uploaded", report);
+  await createReport(db, projectId, "never uploaded", report);
+  expect(await fileNextReport(db, github)).toBe(false); // both still wait
+
+  await completeScreenshot(db, projectId, id);
+  await fileNextReport(db, github);
+  expect(await fileNextReport(db, github)).toBe(false);
+  await makeJobsDue(); // as if the wait is over
+  await fileNextReport(db, github);
+  const filed = github.createIssue.mock.calls.map(([, { screenshotToken }]) => screenshotToken);
+  expect(filed).toEqual([expect.any(String), undefined]);
 });
 
 test("a GitHub outage only delays the issue", async () => {

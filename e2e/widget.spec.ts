@@ -1,33 +1,5 @@
-import { createReportSchema, type CreateReportRequest } from "@bugme/shared";
 import { expect, test, type Page } from "@playwright/test";
-
-const API = "http://localhost:8787";
-const ANSWER_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*, Authorization" };
-
-interface FakeApi {
-  /** Status for each report in turn. The last one repeats. */
-  statuses?: number[];
-  config?: { status?: number; json: object };
-}
-
-/** Answers in place of the API, and checks each report against the API's own schema. */
-async function fakeApi(page: Page, { statuses = [201], config }: FakeApi = {}) {
-  const reports: CreateReportRequest[] = [];
-  const keys: (string | undefined)[] = [];
-  await page.route(`${API}/v1/config`, (route) =>
-    route.fulfill({ headers: ANSWER_HEADERS, ...(config ?? { json: { enabled: true } }) }),
-  );
-  await page.route(`${API}/v1/reports`, async (route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: ANSWER_HEADERS });
-    expect(request.headers().authorization).toBe("Bearer pk_test_demo");
-    reports.push(createReportSchema.parse(request.postDataJSON()));
-    keys.push(request.headers()["idempotency-key"]);
-    const status = statuses[Math.min(reports.length, statuses.length) - 1] ?? 201;
-    return route.fulfill({ status, headers: ANSWER_HEADERS, json: { id: "rep_test" } });
-  });
-  return { reports, keys };
-}
+import { API, fakeApi } from "./fake-api.js";
 
 async function report(page: Page, message = "It broke") {
   await page.getByRole("button", { name: "Report a bug" }).click();

@@ -25,11 +25,32 @@ services:
       interval: 2s
       retries: 30
 
+  # Stands in for S3, and checks signatures and upload limits like S3 does.
+  s3:
+    image: versity/versitygw:v1.12.0
+    command: posix /data
+    environment:
+      ROOT_ACCESS_KEY_ID: bugme
+      ROOT_SECRET_ACCESS_KEY: bugme-local
+    ports:
+      - "127.0.0.1:7070:7070"
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      test: nc -z 127.0.0.1 7070
+      interval: 2s
+      retries: 30
+
   setup:
     <<: *app
     command: node apps/api/dist/setup.js
+    environment:
+      <<: *environment
+      S3_ENDPOINT: http://s3:7070 # only to create the bucket; browsers use localhost
     depends_on:
       postgres:
+        condition: service_healthy
+      s3:
         condition: service_healthy
 
   api:
@@ -63,3 +84,4 @@ services:
 
 volumes:
   postgres-data:
+  s3-data:

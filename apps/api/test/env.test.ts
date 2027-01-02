@@ -1,9 +1,16 @@
 import { expect, test } from "vitest";
-import { readApiEnv, readDemoRepo, readWorkerEnv } from "../src/env.js";
+import { readApiEnv, readDemoRepo, readStorageOptions, readWorkerEnv } from "../src/env.js";
 
 test("the API needs no settings, and listens on this machine only", () => {
   expect(readApiEnv({})).toMatchObject({ host: "127.0.0.1", port: 8787, webhookSecret: undefined });
   expect(() => readApiEnv({ PORT: "abc" })).toThrow("PORT");
+});
+
+test("uses the local storage unless a bucket is set", () => {
+  expect(readStorageOptions({})).toMatchObject({ local: true, endpoint: "http://localhost:7070" });
+  const aws = readStorageOptions({ S3_BUCKET: "shots", S3_REGION: "eu-west-1" });
+  expect(aws).toEqual({ bucket: "shots", region: "eu-west-1", endpoint: undefined, local: false });
+  expect(() => readStorageOptions({ S3_BUCKET: "shots" })).toThrow("S3_REGION");
 });
 
 test("the worker uses the GitHub App when it is set up, otherwise the token", () => {

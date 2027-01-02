@@ -1,14 +1,16 @@
 import { connect, migrate } from "./db.js";
-import { readDatabaseUrl, readDemoRepo, readOrExit } from "./env.js";
+import { readDatabaseUrl, readDemoRepo, readOrExit, readStorageOptions } from "./env.js";
+import { prepareBucket } from "./storage.js";
 import { hashKey } from "./store.js";
 
 // Public, and only for the demo site on your own machine.
 const DEMO_KEY = "pk_test_demo";
 const DEMO_ORIGIN = "http://localhost:5173";
 
-/** Creates the tables and the demo project. Safe to run again. */
+/** Creates the tables, the demo project and the local bucket. Safe to run again. */
 async function setup(): Promise<void> {
   const { owner, repo } = readOrExit(readDemoRepo);
+  const storage = readOrExit(readStorageOptions);
   const db = connect(readOrExit(readDatabaseUrl));
   try {
     await migrate(db);
@@ -28,7 +30,9 @@ async function setup(): Promise<void> {
        ON CONFLICT (key_hash) DO NOTHING`,
       [DEMO_ORIGIN, owner, repo, hashKey(DEMO_KEY)],
     );
-    console.log(`Database ready. Demo reports go to ${owner}/${repo}.`);
+    // A real bucket is set up separately, because that needs more access than the API has.
+    if (storage.local) await prepareBucket(storage);
+    console.log(`Ready. Demo reports go to ${owner}/${repo}.`);
   } finally {
     await db.end();
   }
@@ -36,7 +40,7 @@ async function setup(): Promise<void> {
 
 setup().catch((error: unknown) => {
   const refused = (error as { code?: string }).code === "ECONNREFUSED";
-  if (refused) console.error("Could not reach Postgres. Start it, or check DATABASE_URL in apps/api/.env.");
+  if (refused) console.error("Could not reach Postgres or the local S3. Run: docker compose up -d postgres s3");
   else console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
 });

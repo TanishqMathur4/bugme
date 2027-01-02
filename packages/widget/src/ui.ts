@@ -7,6 +7,12 @@ export interface Ui {
   remove(): void;
 }
 
+export interface SentReport {
+  id: string;
+  /** The report arrived, but its screenshot did not. */
+  screenshotFailed: boolean;
+}
+
 const template = `
 <button class="launcher" type="button" aria-haspopup="dialog">Report a bug</button>
 <dialog aria-labelledby="title">
@@ -30,11 +36,11 @@ const template = `
 `;
 
 /**
- * Adds the button and form to the page. `send` returns the report ID, or throws.
+ * Adds the button and form to the page. `send` throws if the report did not arrive.
  * Without `takeScreenshot`, the form has no screenshot.
  */
 export function createUi(
-  send: (message: string) => Promise<string>,
+  send: (message: string, screenshot?: HTMLCanvasElement) => Promise<SentReport>,
   takeScreenshot?: () => Promise<HTMLCanvasElement>,
 ): Ui {
   const host = document.createElement("div");
@@ -64,9 +70,11 @@ export function createUi(
 
   let screenshotRemoved = false; // stays removed until the report is sent
   let latestCapture = 0;
+  let previewed: HTMLCanvasElement | undefined; // only an image the user has seen is sent
 
   const clearScreenshot = () => {
     latestCapture++; // a capture still running is now out of date
+    previewed = undefined;
     preview.replaceChildren();
     screenshot.hidden = remove.hidden = true;
   };
@@ -86,7 +94,8 @@ export function createUi(
       canvas.setAttribute("aria-label", "Screenshot of this page");
       // The canvas itself, because a CSP can block image URLs made by scripts.
       preview.replaceChildren(canvas);
-      screenshotNote.textContent = "Preview only: the screenshot is not sent yet. Form fields are masked.";
+      previewed = canvas;
+      screenshotNote.textContent = "This screenshot is sent too. What you typed on the page is masked.";
       remove.hidden = false;
     } catch {
       // The report is still useful without an image.
@@ -110,20 +119,20 @@ export function createUi(
 
   const onSubmit = async () => {
     if (submit.disabled || !form.reportValidity()) return;
-    submit.disabled = true;
+    submit.disabled = remove.disabled = true;
     status.textContent = "Sending…";
     try {
-      const id = await send(message.value);
+      const { id, screenshotFailed } = await send(message.value, previewed);
       form.reset();
       clearScreenshot();
       screenshotRemoved = false;
       form.hidden = submit.hidden = true;
       close.textContent = "Close";
-      status.textContent = `Thanks, your report was sent. Report ID: ${id}`;
+      status.textContent = `Thanks, your report was sent${screenshotFailed ? ", but without the screenshot" : ""}. Report ID: ${id}`;
     } catch {
       status.textContent = "Your report could not be sent. Your text is still here, so you can try again.";
     } finally {
-      submit.disabled = false;
+      submit.disabled = remove.disabled = false;
     }
   };
 

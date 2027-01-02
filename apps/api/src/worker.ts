@@ -17,7 +17,7 @@ const getToken =
   credentials.type === "app"
     ? createGitHubAppAuth({ ...credentials, apiUrl })
     : () => Promise.resolve(credentials.token);
-const github = createGitHub({ getToken, apiUrl });
+const github = createGitHub({ getToken, apiUrl, publicApiUrl: env.publicApiUrl });
 const db = connect(env.databaseUrl);
 
 // Finishes the current job before stopping.

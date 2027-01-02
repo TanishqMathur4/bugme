@@ -1,7 +1,7 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/worker.ts", "src/setup.ts"],
+  entry: ["src/index.ts", "src/worker.ts", "src/setup.ts", "src/setup-bucket.ts"],
   format: "esm",
   target: "node22",
   clean: true,

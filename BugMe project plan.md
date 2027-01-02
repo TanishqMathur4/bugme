@@ -212,8 +212,8 @@ Each phase ends with something that works. Don’t start the next one until its 
 - [x] Load the screenshot code only when the form opens
 - [x] Mask all form inputs, and hide anything marked `data-bugme-hide`
 - [x] Show a preview and let the user remove the image
-- [ ] Upload to S3 with a presigned POST that expires in 5 minutes and limits size and type (a presigned PUT can’t enforce a maximum size)
-- [ ] Delete screenshots after 90 days with an S3 lifecycle rule
+- [x] Upload to S3 with a presigned POST that expires in 5 minutes and limits size and type (a presigned PUT can’t enforce a maximum size)
+- [x] Delete screenshots after 90 days with an S3 lifecycle rule
 
 **Done when:** Playwright confirms that a typed password and a hidden element are both missing from the captured image.
 

@@ -34,16 +34,24 @@ export class Api {
     return enabled;
   }
 
-  /** Sends the report and returns its ID. Retries are safe because they repeat the same key. */
-  async sendReport(report: CreateReportRequest, idempotencyKey: string): Promise<string> {
+  /** Sends the report. Retries are safe because they repeat the same key. */
+  async sendReport(report: CreateReportRequest, idempotencyKey: string): Promise<CreateReportResponse> {
+    return this.#requestWithRetries<CreateReportResponse>("/v1/reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(report),
+    });
+  }
+
+  /** Says that the screenshot is uploaded, so the report can be filed. */
+  async completeReport(id: string): Promise<void> {
+    await this.#requestWithRetries(`/v1/reports/${encodeURIComponent(id)}/complete`, { method: "POST" });
+  }
+
+  async #requestWithRetries<T>(path: string, init: RequestInit): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        const { id } = await this.#request<CreateReportResponse>("/v1/reports", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
-          body: JSON.stringify(report),
-        });
-        return id;
+        return await this.#request<T>(path, init);
       } catch (error) {
         const delay = retryDelay(attempt, error);
         if (delay === undefined) throw error;
@@ -59,7 +67,7 @@ export class Api {
       credentials: "omit",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (response.ok) return (await response.json()) as T;
+    if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
 
     if (response.status === 429 || response.status >= 500) {
       const seconds = Number(response.headers.get("Retry-After"));

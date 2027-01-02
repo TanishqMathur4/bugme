@@ -14,6 +14,8 @@ export interface GitHub {
 interface GitHubOptions {
   getToken: GetToken;
   apiUrl: string;
+  /** Address of our own API, for screenshot links. */
+  publicApiUrl: string;
   fetch?: typeof fetch;
 }
 
@@ -27,7 +29,7 @@ const TIMEOUT_MS = 10_000;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 
-export function createGitHub({ getToken, apiUrl, fetch: send = fetch }: GitHubOptions): GitHub {
+export function createGitHub({ getToken, apiUrl, publicApiUrl, fetch: send = fetch }: GitHubOptions): GitHub {
   const request = async (repo: Repo, query: string, expectedStatus: number, issue?: object) => {
     const url = `${apiUrl}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/issues${query}`;
     const response = await send(url, {
@@ -52,7 +54,7 @@ export function createGitHub({ getToken, apiUrl, fetch: send = fetch }: GitHubOp
 
   return {
     async createIssue(repo, report) {
-      const issue = { title: issueTitle(report.message), body: issueBody(report) };
+      const issue = { title: issueTitle(report.message), body: issueBody(report, publicApiUrl) };
       const created = (await request(repo, "", 201, issue)) as Issue;
       return created.number;
     },
@@ -84,8 +86,12 @@ export function issueTitle(message: string): string {
     : firstLine;
 }
 
-export function issueBody({ id, message, context }: Report): string {
+export function issueBody({ id, message, context, screenshotToken }: Report, publicApiUrl: string): string {
   const parts = [codeBlock(message)];
+  if (screenshotToken) {
+    // A link, not an image: GitHub would keep a public copy of an image.
+    parts.push(`[View screenshot](${publicApiUrl}/v1/screenshots/${screenshotToken}) (deleted after 90 days)`);
+  }
   if (context) {
     parts.push("### Context", codeBlock(contextText(context)));
     if (context.errors.length > 0) {

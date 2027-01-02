@@ -15,16 +15,25 @@ import type { Database } from "./db.js";
 import { LatencyRecorder } from "./latency.js";
 import { logError, logInfo } from "./log.js";
 import { RateLimiter } from "./rate-limit.js";
-import { applyIssueState, createReport, findProjectByPublicKey, type Project } from "./store.js";
+import type { Storage } from "./storage.js";
+import {
+  applyIssueState,
+  completeScreenshot,
+  createReport,
+  findProjectByPublicKey,
+  findReportByScreenshotToken,
+  type Project,
+} from "./store.js";
 import { isValidSignature, issueEventSchema } from "./webhook.js";
 
 interface AppOptions {
   db: Database;
+  storage: Storage;
   /** Without a secret, the webhook route is off. */
   webhookSecret?: string | undefined;
   clientIp?: (c: Context) => string;
   /** Requests allowed per minute. */
-  limits?: { reportsPerIp: number; reportsPerProject: number; configPerIp: number };
+  limits?: { reportsPerIp: number; reportsPerProject: number; configPerIp: number; screenshotsPerIp: number };
   reportLatency?: LatencyRecorder;
 }
 
@@ -37,9 +46,10 @@ const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
 
 export function createApp({
   db,
+  storage,
   webhookSecret,
   clientIp = () => "unknown",
-  limits = { reportsPerIp: 20, reportsPerProject: 100, configPerIp: 300 },
+  limits = { reportsPerIp: 20, reportsPerProject: 100, configPerIp: 300, screenshotsPerIp: 60 },
   reportLatency = new LatencyRecorder(),
 }: AppOptions) {
   const app = new Hono<AppEnv>();
@@ -52,7 +62,9 @@ export function createApp({
     c.header("X-Request-Id", requestId);
 
     const durationMs = performance.now() - started;
-    const { method, path } = c.req;
+    const { method } = c.req;
+    // The token in a screenshot link is a secret, so it stays out of the logs.
+    const path = c.req.path.replace(/^(\/v1\/screenshots\/).+/, "$1:token");
     if (method === "POST" && path === "/v1/reports") reportLatency.add(durationMs);
     logInfo("request", { requestId, method, path, status: c.res.status, durationMs: Math.round(durationMs) });
   });
@@ -131,10 +143,27 @@ export function createApp({
         return fail(c, "invalid_request", message);
       }
 
-      const { id, created } = await createReport(db, project.id, idempotencyKey, parsed.data);
-      return c.json<CreateReportResponse>({ id }, created ? 201 : 200);
+      const report = await createReport(db, project.id, idempotencyKey, parsed.data);
+      const { id } = report;
+      // A new signature each time, in case the first answer was lost and its upload has expired.
+      const upload = report.awaitsScreenshot ? { upload: await storage.createUpload(id) } : {};
+      return c.json<CreateReportResponse>({ id, ...upload }, report.created ? 201 : 200);
     },
   );
+
+  app.post("/v1/reports/:id/complete", limitByIp(limits.reportsPerIp), requirePublicKey, async (c) => {
+    const found = await completeScreenshot(db, c.get("project").id, c.req.param("id"));
+    return found ? c.body(null, 204) : fail(c, "not_found", "No report with this ID is waiting for a screenshot.");
+  });
+
+  // Linked from the GitHub issue, so there is no key. The token can't be guessed.
+  app.get("/v1/screenshots/:token", limitByIp(limits.screenshotsPerIp), async (c) => {
+    const reportId = await findReportByScreenshotToken(db, c.req.param("token"));
+    if (!reportId) return fail(c, "not_found", "There is no screenshot at this address.");
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    return c.redirect(await storage.createDownloadUrl(reportId));
+  });
 
   if (webhookSecret) {
     app.post("/webhooks/github", limitBody(MAX_WEBHOOK_BYTES), async (c) => {

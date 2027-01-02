@@ -14,7 +14,7 @@ export async function createTestDatabase(): Promise<{ db: Database; remove: () =
     await admin.query(`CREATE SCHEMA ${schema}`);
   } catch (error) {
     await admin.end();
-    throw new Error("These tests need Postgres. Run: docker compose up -d postgres", { cause: error });
+    throw new Error("These tests need Postgres. Run: docker compose up -d postgres s3", { cause: error });
   }
   const db = connect(url, `-c search_path=${schema}`);
   await migrate(db);

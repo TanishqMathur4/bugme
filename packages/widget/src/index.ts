@@ -4,17 +4,15 @@ import { readContext } from "./context.js";
 import { captureErrors, ErrorBuffer } from "./errors.js";
 import { takeScreenshot } from "./load-screenshot.js";
 import { safely } from "./safely.js";
-import { createUi, type Ui } from "./ui.js";
+import { createUi, type SentReport, type Ui } from "./ui.js";
+import { toImage, uploadImage } from "./upload.js";
 
 export interface WidgetOptions {
   /** Public key of your project, starting with pk_. */
   projectKey: string;
   /** Address of the BugMe API, such as https://api.example.com. */
   apiUrl: string;
-  /**
-   * Shows a masked screenshot of the page in the form. Off by default, because the image
-   * is only a preview for now: it is not sent with the report yet.
-   */
+  /** Adds a masked screenshot of the page, which the user can remove. On by default. */
   screenshots?: boolean;
 }
 
@@ -41,7 +39,7 @@ export function init(options: WidgetOptions): Widget {
   return current ?? inactiveWidget;
 }
 
-function start({ projectKey, apiUrl, screenshots }: WidgetOptions): Widget {
+function start({ projectKey, apiUrl, screenshots = true }: WidgetOptions): Widget {
   const api = new Api(apiUrl, projectKey);
   const buffer = new ErrorBuffer();
   let ui: Ui | undefined;
@@ -52,7 +50,8 @@ function start({ projectKey, apiUrl, screenshots }: WidgetOptions): Widget {
   const stopCapturing = captureErrors(buffer);
 
   let unsent: { report: CreateReportRequest; key: string } | undefined;
-  const send = async (message: string): Promise<string> => {
+  const send = async (message: string, screenshot?: HTMLCanvasElement): Promise<SentReport> => {
+    const image = screenshot && (await toImage(screenshot).catch(() => undefined));
     // Sending the same text again after a failure repeats the key, in case the first one arrived.
     if (unsent?.report.message !== message) {
       unsent = {
@@ -60,12 +59,21 @@ function start({ projectKey, apiUrl, screenshots }: WidgetOptions): Widget {
         key: createIdempotencyKey(),
       };
     }
-    const id = await api.sendReport(unsent.report, unsent.key).catch((error: unknown) => {
+    const report = { ...unsent.report, ...(image ? { screenshot: true } : {}) };
+    const { id, upload } = await api.sendReport(report, unsent.key).catch((error: unknown) => {
       warnIfRefused(error);
       throw error;
     });
     unsent = undefined;
-    return id;
+    if (!screenshot) return { id, screenshotFailed: false };
+    try {
+      if (!image || !upload) throw new Error("BugMe: there is nowhere to upload the screenshot");
+      await uploadImage(upload, image);
+      await api.completeReport(id);
+      return { id, screenshotFailed: false };
+    } catch {
+      return { id, screenshotFailed: true }; // the report itself has arrived
+    }
   };
 
   void Promise.all([shouldShow(api), documentReady()])

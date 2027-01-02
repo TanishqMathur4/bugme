@@ -1,6 +1,6 @@
 # BugMe
 
-An embeddable widget that turns "it's broken" into a GitHub issue. Early work in progress: a widget on a demo page sends a report with recent errors and browser details, and a worker files it as an issue.
+An embeddable widget that turns "it's broken" into a GitHub issue. Early work in progress: a widget on a demo page sends a report with a screenshot, recent errors and browser details, and a worker files it as an issue.
 
 **Run it on your own machine only.** It is not ready to deploy yet.
 
@@ -22,11 +22,11 @@ You need Node 22.12 or newer.
 ```sh
 corepack enable pnpm
 pnpm install
-docker compose up -d postgres
+docker compose up -d postgres s3
 pnpm dev   # stop the other Docker services first; they use the same ports
 ```
 
-`pnpm lint`, `pnpm typecheck`, `pnpm test` (needs the Postgres above), `pnpm build` and `pnpm test:e2e` (needs Google Chrome) also run in CI.
+`pnpm lint`, `pnpm typecheck`, `pnpm test` (needs the two services above), `pnpm build` and `pnpm test:e2e` (needs Google Chrome) also run in CI.
 
 ## Closed issues
 
@@ -43,14 +43,20 @@ gh webhook forward --repo=OWNER/REPO --events=issues --secret=YOUR_SECRET --url=
 docker compose exec postgres psql -U bugme -c "UPDATE projects SET enabled = false WHERE name = 'Demo'"
 ```
 
-## Screenshots (preview only)
+## Screenshots
 
-Open <http://localhost:5173/?screenshots> to see a screenshot in the report form. It is not sent with the report yet, so the `screenshots` option is off by default.
-
-Form fields are masked, and iframes are left out. To hide anything else, add `data-bugme-hide` to it:
+The form shows a screenshot of the page, which the user can remove before sending. The issue links to it. Form fields are masked, and iframes are left out. To hide anything else, add `data-bugme-hide` to it:
 
 ```html
 <div data-bugme-hide>Account number: 1234</div>
+```
+
+Anyone with the link in the issue can see the screenshot, so send issues to private repos only. To turn screenshots off, pass `screenshots: false` to `BugMe.init`.
+
+Locally, images go to a stand-in for S3. To use a real bucket, fill in the `S3_` and `AWS_` settings in `apps/api/.env`, then run this once. It replaces the bucket's CORS and lifecycle rules, and deletes screenshots after 90 days:
+
+```sh
+pnpm --filter @bugme/api s3:setup
 ```
 
 ## Layout

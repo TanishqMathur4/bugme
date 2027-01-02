@@ -12,14 +12,6 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: bugme
-          POSTGRES_PASSWORD: bugme
-        ports: ["5433:5432"]
-        options: --health-cmd "pg_isready -h 127.0.0.1 -U bugme" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6 # version comes from packageManager in package.json
@@ -27,6 +19,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: docker compose up --detach --wait postgres s3
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
@@ -54,12 +47,23 @@ jobs:
       - name: Write settings that never reach GitHub
         run: printf 'GITHUB_OWNER=ci\nGITHUB_REPO=ci\nGITHUB_TOKEN=ci\nGITHUB_API_URL=http://localhost:9\n' > apps/api/.env
       - run: docker compose up --build --detach
-      - name: Send a report through the running services
+      - name: Send a report with a screenshot through the running services
         run: |
           request() { curl --silent --show-error --fail-with-body --retry 20 --retry-delay 1 --retry-all-errors "$@"; }
+          api() { request -H 'Authorization: Bearer pk_test_demo' "$@"; }
           request http://localhost:5173/widget.js > /dev/null
-          request -H 'Authorization: Bearer pk_test_demo' http://localhost:8787/v1/config | grep '"enabled":true'
-          request -H 'Authorization: Bearer pk_test_demo' -H 'Idempotency-Key: ci' -d '{"message":"CI"}' http://localhost:8787/v1/reports | grep rep_
+          request http://localhost:5173/screenshot.js > /dev/null
+          api http://localhost:8787/v1/config | grep '"enabled":true'
+
+          report=$(api -H 'Idempotency-Key: ci' -d '{"message":"CI","screenshot":true}' http://localhost:8787/v1/reports)
+          id=$(jq -er .id <<< "$report")
+          echo "test image" > image.jpg
+          jq -r '.upload.fields | to_entries[] | "form-string = " + ("\(.key)=\(.value)" | tojson)' <<< "$report" > fields
+          request --config fields --form file=@image.jpg "$(jq -er .upload.url <<< "$report")"
+          api --request POST "http://localhost:8787/v1/reports/$id/complete"
+
+          token=$(docker compose exec -T postgres psql -U bugme -Atc "SELECT screenshot_token FROM reports WHERE id = '$id'")
+          request --location "http://localhost:8787/v1/screenshots/$token" | cmp - image.jpg
           for i in $(seq 20); do docker compose logs worker | grep -q '"attempts":1' && exit 0; sleep 1; done
           echo "The worker did not pick up the report"; exit 1
       - if: failure()

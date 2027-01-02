@@ -1,15 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { API, fakeApi } from "./fake-api.js";
 
 const SCREENSHOT = { name: "Screenshot of this page" };
-
-test.beforeEach(async ({ page }) => {
-  await page.route("http://localhost:8787/v1/config", (route) =>
-    route.fulfill({
-      headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*, Authorization" },
-      json: { enabled: true },
-    }),
-  );
-});
 
 const openForm = (page: Page) => page.getByRole("button", { name: "Report a bug" }).click();
 
@@ -115,7 +107,8 @@ async function show(page: Page, kind: string, secret: string) {
 }
 
 test("the preview shows the page", async ({ page }) => {
-  await page.goto("/?screenshots");
+  await fakeApi(page);
+  await page.goto("/");
   await show(page, "visible text", "abc");
   const first = await capture(page);
   expect(await capture(page)).toBe(first); // so the masking tests can compare pixels
@@ -142,7 +135,8 @@ for (const kind of [
 ]) {
   // If any trace of the secret were drawn, two different secrets would give different pixels.
   test(`masked in the screenshot: ${kind}`, async ({ page }) => {
-    await page.goto("/?screenshots");
+    await fakeApi(page);
+    await page.goto("/");
     await show(page, kind, "abc");
     const first = await capture(page);
     await show(page, kind, "correct horse battery");
@@ -151,7 +145,8 @@ for (const kind of [
 }
 
 test("taking a screenshot does not change the page", async ({ page }) => {
-  await page.goto("/?screenshots");
+  await fakeApi(page);
+  await page.goto("/");
   await show(page, "password", "hunter2");
   await capture(page);
   await expect(page.locator("input[type=password]")).toHaveValue("hunter2");
@@ -159,13 +154,19 @@ test("taking a screenshot does not change the page", async ({ page }) => {
 });
 
 test("the screenshot code loads only when the form opens, and only if it is on", async ({ page }) => {
+  await fakeApi(page);
   const requests: string[] = [];
   page.on("request", (request) => requests.push(new URL(request.url()).pathname));
 
   await page.goto("/");
+  await page.evaluate((apiUrl) => {
+    const { BugMe } = window as unknown as { BugMe: { init(options: object): { destroy(): void } } };
+    BugMe.init({}).destroy();
+    BugMe.init({ projectKey: "pk_test_demo", apiUrl, screenshots: false });
+  }, API);
   await openForm(page);
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.goto("/?screenshots");
+  await page.goto("/");
   await expect(page.getByRole("button", { name: "Report a bug" })).toBeVisible();
   expect(requests).not.toContain("/screenshot.js");
 
@@ -175,7 +176,8 @@ test("the screenshot code loads only when the form opens, and only if it is on",
 });
 
 test("a removed screenshot stays removed when the form opens again", async ({ page }) => {
-  await page.goto("/?screenshots");
+  await fakeApi(page);
+  await page.goto("/");
   await openForm(page);
   await expect(page.getByRole("img", SCREENSHOT)).toBeVisible();
   await page.getByRole("button", { name: "Remove screenshot" }).click();
@@ -188,14 +190,54 @@ test("a removed screenshot stays removed when the form opens again", async ({ pa
 });
 
 test("the form works when the screenshot code cannot load", async ({ page }) => {
+  await fakeApi(page);
   const uncaught: Error[] = [];
   page.on("pageerror", (error) => uncaught.push(error));
   await page.route("**/screenshot.js", (route) => route.abort());
   const failed = page.waitForEvent("requestfailed");
-  await page.goto("/?screenshots");
+  await page.goto("/");
   await openForm(page);
   await failed;
   await expect(page.getByText("Taking a screenshot")).toBeHidden();
   await expect(page.getByLabel("What went wrong?")).toBeEditable();
   expect(uncaught).toEqual([]);
+});
+
+/** Sends a report once the screenshot is visible. */
+async function report(page: Page, { removeScreenshot = false } = {}) {
+  await page.goto("/");
+  await openForm(page);
+  await page.getByLabel("What went wrong?").fill("It broke");
+  await expect(page.getByRole("img", SCREENSHOT)).toBeVisible();
+  if (removeScreenshot) await page.getByRole("button", { name: "Remove screenshot" }).click();
+  await page.getByRole("button", { name: "Send report" }).click();
+}
+
+test("uploads the screenshot, then completes the report", async ({ page }) => {
+  const { reports, steps, uploads } = await fakeApi(page);
+  await report(page);
+  await expect(page.getByText("your report was sent. Report ID: rep_test")).toBeVisible();
+  expect(reports).toMatchObject([{ message: "It broke", screenshot: true }]);
+  expect(steps).toEqual(["upload", "complete"]);
+
+  const form = uploads[0]?.toString("latin1") ?? "";
+  expect(form).toContain("screenshots/rep_test.jpg");
+  expect(form.indexOf('name="Policy"')).toBeLessThan(form.indexOf('name="file"')); // S3 needs the file last
+  expect(form).toContain("\xff\xd8\xff"); // how a JPEG starts
+});
+
+test("a removed screenshot is not sent", async ({ page }) => {
+  const { reports, steps } = await fakeApi(page);
+  await report(page, { removeScreenshot: true });
+  await expect(page.getByText("Report ID: rep_test")).toBeVisible();
+  expect(reports[0]).not.toHaveProperty("screenshot");
+  expect(steps).toEqual([]);
+});
+
+test("a failed upload still sends the report, and says so", async ({ page }) => {
+  const { reports, steps } = await fakeApi(page, { uploadStatus: 403 });
+  await report(page);
+  await expect(page.getByText("sent, but without the screenshot. Report ID: rep_test")).toBeVisible();
+  expect(reports).toHaveLength(1);
+  expect(steps).toEqual(["upload"]);
 });
