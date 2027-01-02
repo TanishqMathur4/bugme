@@ -54,6 +54,7 @@ export function readApiEnv(source: Source) {
     databaseUrl: readDatabaseUrl(source),
     storage: readStorageOptions(source),
     webhookSecret: optional(source, "GITHUB_WEBHOOK_SECRET"),
+    publicApiUrl: readPublicApiUrl(source),
     sentryDsn: optional(source, "SENTRY_DSN"),
     // Only this machine can connect unless HOST says otherwise.
     host: optional(source, "HOST") ?? "127.0.0.1",
@@ -70,10 +71,14 @@ export function readWorkerEnv(source: Source) {
     databaseUrl: readDatabaseUrl(source),
     sentryDsn: optional(source, "SENTRY_DSN"),
     githubApiUrl: optional(source, "GITHUB_API_URL") ?? "https://api.github.com",
-    /** Where people who open an issue can reach the API. Screenshot links start with it. */
-    publicApiUrl: (optional(source, "PUBLIC_API_URL") ?? "http://localhost:8787").replace(/\/+$/, ""),
+    publicApiUrl: readPublicApiUrl(source),
     github: readGitHubCredentials(source),
   };
+}
+
+/** Where people who open an issue can reach the API. Screenshot links start with it. */
+function readPublicApiUrl(source: Source): string {
+  return (optional(source, "PUBLIC_API_URL") ?? "http://localhost:8787").replace(/\/+$/, "");
 }
 
 function readGitHubCredentials(source: Source): GitHubCredentials {

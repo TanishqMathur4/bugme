@@ -43,6 +43,25 @@ gh extension install cli/gh-webhook
 gh webhook forward --repo=OWNER/REPO --events=issues --secret=YOUR_SECRET --url=http://localhost:8787/webhooks/github
 ```
 
+## Read reports from your server
+
+`@bugme/server` lists a project's reports. It is not published yet. Make a secret key first, and keep it on your server:
+
+```sh
+docker compose exec api node apps/api/dist/create-key.js Demo   # or: pnpm --filter @bugme/api key:create Demo
+```
+
+```ts
+import { BugMe, BugMeError } from "@bugme/server";
+
+const client = new BugMe({ secretKey: process.env.BUGME_SECRET_KEY, apiUrl: "http://localhost:8787" });
+
+const { data, nextCursor } = await client.reports.list({ status: "open" }); // one page, newest first
+for await (const report of client.reports.listAll()) console.log(report.message); // every page
+```
+
+Busy or failing requests are tried 3 times. After that, or if the API refuses, you get a `BugMeError` with a `code` such as `invalid_key`, and a `requestId` to look up in the API logs.
+
 ## Turn the widget off remotely
 
 ```sh
@@ -70,5 +89,6 @@ pnpm --filter @bugme/api s3:setup
 - `apps/api`: Hono API, the worker that files issues, and database migrations. Only the worker uses the GitHub credentials.
 - `apps/demo-site`: plain HTML page that breaks on purpose
 - `packages/widget`: browser widget: error capture, report form and sending. Builds `widget.js` for script tags, and an npm package that is not published yet
+- `packages/server`: Node SDK that reads reports with a secret key
 - `packages/shared`: request schema, types and error codes
 - `e2e`: browser tests

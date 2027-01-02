@@ -9,6 +9,7 @@
     "dev:worker": "tsx watch src/worker.ts",
     "db:setup": "tsx src/setup.ts",
     "s3:setup": "tsx src/setup-bucket.ts",
+    "key:create": "tsx src/create-key.ts",
     "typecheck": "tsc -p tsconfig.json",
     "build": "tsup"
   },

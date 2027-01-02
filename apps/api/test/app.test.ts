@@ -23,7 +23,13 @@ beforeEach(async () => {
 });
 
 type App = ReturnType<typeof createApp>;
-const generous = { reportsPerIp: 1000, reportsPerProject: 1000, configPerIp: 1000, screenshotsPerIp: 1000 };
+const generous = {
+  reportsPerIp: 1000,
+  reportsPerProject: 1000,
+  configPerIp: 1000,
+  screenshotsPerIp: 1000,
+  listsPerIp: 1000,
+};
 // Only signs, so these tests need no storage. storage.test.ts uses a real one.
 const storage = createStorage(readStorageOptions({}));
 const newApp = (options = {}) => createApp({ db, storage, webhookSecret: SECRET, limits: generous, ...options });

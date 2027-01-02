@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { CreateReportRequest, ReportContext } from "@bugme/shared";
+import type { CreateReportRequest, Report, ReportContext, ReportStatus } from "@bugme/shared";
 import type { Database } from "./db.js";
 
 export interface Project {
@@ -39,6 +39,82 @@ export async function findProjectByPublicKey(db: Database, key: string): Promise
     [hashKey(key)],
   );
   return rows[0];
+}
+
+const SECRET_KEY_BYTES = 32;
+
+/** What a secret key may do. */
+export type Scope = "reports:read";
+
+/** Returns the key, which is stored only as a hash. Undefined if there is no such project. */
+export async function createSecretKey(
+  db: Database,
+  projectName: string,
+  scopes: Scope[],
+): Promise<string | undefined> {
+  const key = `sk_${randomBytes(SECRET_KEY_BYTES).toString("base64url")}`;
+  const { rowCount } = await db.query(
+    `INSERT INTO api_keys (project_id, type, key_hash, scopes)
+     SELECT id, 'secret', $2, $3 FROM projects WHERE name = $1`,
+    [projectName, hashKey(key), scopes],
+  );
+  return rowCount === 1 ? key : undefined;
+}
+
+export async function findSecretKey(
+  db: Database,
+  key: string,
+): Promise<{ projectId: string; scopes: string[] } | undefined> {
+  const { rows } = await db.query<{ projectId: string; scopes: string[] }>(
+    `SELECT project_id AS "projectId", scopes FROM api_keys
+     WHERE key_hash = $1 AND type = 'secret' AND revoked_at IS NULL`,
+    [hashKey(key)],
+  );
+  return rows[0];
+}
+
+export interface StoredReport extends Omit<Report, "screenshotUrl" | "createdAt"> {
+  createdAt: Date;
+  screenshotToken: string | null;
+}
+
+/** Newest first, starting after the report whose ID is `cursor`. Undefined if there is no such report. */
+export async function listReports(
+  db: Database,
+  projectId: string,
+  { status, limit, cursor }: { status?: ReportStatus | undefined; limit: number; cursor?: string | undefined },
+): Promise<{ reports: StoredReport[]; nextCursor: string | null } | undefined> {
+  if (cursor !== undefined) {
+    const found = await db.query("SELECT 1 FROM reports WHERE id = $1 AND project_id = $2", [cursor, projectId]);
+    if (found.rowCount === 0) return undefined;
+  }
+  // Comparing inside Postgres, because a JavaScript date would lose the microseconds and skip reports.
+  const { rows } = await db.query(
+    `SELECT r.id, r.status, r.message, r.context, r.issue_number, r.created_at, p.github_owner, p.github_repo,
+       CASE WHEN r.screenshot_uploaded THEN r.screenshot_token END AS screenshot_token
+     FROM reports r JOIN projects p ON p.id = r.project_id
+     WHERE r.project_id = $1
+       AND ($2::text IS NULL OR r.status = $2)
+       AND ($3::text IS NULL OR (r.created_at, r.id) < (SELECT created_at, id FROM reports WHERE id = $3))
+     ORDER BY r.created_at DESC, r.id DESC
+     LIMIT $4`,
+    [projectId, status ?? null, cursor ?? null, limit + 1], // one extra shows whether there is a next page
+  );
+  const reports = rows.slice(0, limit).map(
+    (row): StoredReport => ({
+      id: row.id,
+      status: row.status,
+      message: row.message,
+      context: row.context,
+      issue: row.issue_number && {
+        number: row.issue_number,
+        url: `https://github.com/${row.github_owner}/${row.github_repo}/issues/${row.issue_number}`,
+      },
+      screenshotToken: row.screenshot_token,
+      createdAt: row.created_at,
+    }),
+  );
+  return { reports, nextCursor: rows.length > limit ? (reports.at(-1)?.id ?? null) : null };
 }
 
 /** Saves a report and its job together. A repeated idempotency key returns the first report. */

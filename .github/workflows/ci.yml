@@ -70,6 +70,9 @@ jobs:
 
           token=$(docker compose exec -T postgres psql -U bugme -Atc "SELECT screenshot_token FROM reports WHERE id = '$id'")
           request --location "http://localhost:8787/v1/screenshots/$token" | cmp - image.jpg
+
+          key=$(docker compose exec -T api node apps/api/dist/create-key.js Demo)
+          request -H "Authorization: Bearer $key" http://localhost:8787/v1/reports | jq -e ".data[0].id == \"$id\""
           for i in $(seq 20); do docker compose logs worker | grep -q '"attempts":1' && exit 0; sleep 1; done
           echo "The worker did not pick up the report"; exit 1
       - if: failure()

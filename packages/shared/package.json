@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./limits": "./src/limits.ts"
+    "./errors": "./src/errors.ts",
+    "./limits": "./src/limits.ts",
+    "./stored-report": "./src/stored-report.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

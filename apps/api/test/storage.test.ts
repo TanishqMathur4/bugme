@@ -4,7 +4,7 @@ import { beforeAll, expect, test } from "vitest";
 import { readStorageOptions } from "../src/env.js";
 import { createStorage, prepareBucket } from "../src/storage.js";
 
-const options = readStorageOptions({});
+const options = readStorageOptions({ S3_ENDPOINT: process.env.TEST_S3_ENDPOINT });
 const storage = createStorage(options);
 const newId = () => `rep_${randomUUID()}`;
 

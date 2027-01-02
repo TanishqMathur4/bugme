@@ -2,15 +2,18 @@ import { randomUUID } from "node:crypto";
 import {
   createReportSchema,
   ERROR_STATUS,
+  REPORT_STATUSES,
   type ConfigResponse,
   type CreateReportResponse,
   type ErrorCode,
   type ErrorResponse,
+  type ListReportsResponse,
 } from "@bugme/shared";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { z } from "zod";
 import type { Database } from "./db.js";
 import { LatencyRecorder } from "./latency.js";
 import { logError, logInfo } from "./log.js";
@@ -22,34 +25,56 @@ import {
   createReport,
   findProjectByPublicKey,
   findReportByScreenshotToken,
+  findSecretKey,
+  listReports,
   type Project,
+  type Scope,
 } from "./store.js";
 import { isValidSignature, issueEventSchema } from "./webhook.js";
 
 interface AppOptions {
   db: Database;
   storage: Storage;
+  /** Address of this API, for screenshot links. */
+  publicApiUrl?: string;
   /** Without a secret, the webhook route is off. */
   webhookSecret?: string | undefined;
   clientIp?: (c: Context) => string;
   /** Requests allowed per minute. */
-  limits?: { reportsPerIp: number; reportsPerProject: number; configPerIp: number; screenshotsPerIp: number };
+  limits?: {
+    reportsPerIp: number;
+    reportsPerProject: number;
+    configPerIp: number;
+    screenshotsPerIp: number;
+    listsPerIp: number;
+  };
   reportLatency?: LatencyRecorder;
 }
 
 type AppEnv = { Variables: { requestId: string; project: Project } };
+type SecretEnv = { Variables: { requestId: string; projectId: string } };
 
 // Room for the longest valid report, even when every character takes several bytes.
 const MAX_REPORT_BYTES = 256 * 1024;
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
 
+const listQuerySchema = z.object({
+  status: z.enum(REPORT_STATUSES, `must be one of: ${REPORT_STATUSES.join(", ")}`).optional(),
+  limit: z.coerce.number("must be a number").int().min(1).max(100).default(20),
+  cursor: z
+    .string()
+    .regex(/^rep_[\w-]+$/, "must be the nextCursor of an earlier page")
+    .optional(),
+});
+
 export function createApp({
   db,
   storage,
+  publicApiUrl = "http://localhost:8787",
   webhookSecret,
   clientIp = () => "unknown",
-  limits = { reportsPerIp: 20, reportsPerProject: 100, configPerIp: 300, screenshotsPerIp: 60 },
+  limits = { reportsPerIp: 20, reportsPerProject: 100, configPerIp: 300, screenshotsPerIp: 60, listsPerIp: 300 },
   reportLatency = new LatencyRecorder(),
 }: AppOptions) {
   const app = new Hono<AppEnv>();
@@ -91,7 +116,7 @@ export function createApp({
   };
 
   const requirePublicKey = createMiddleware<AppEnv>(async (c, next) => {
-    const key = /^Bearer (\S+)$/.exec(c.req.header("Authorization") ?? "")?.[1];
+    const key = bearerKey(c);
     const project = key ? await findProjectByPublicKey(db, key) : undefined;
     if (!project) {
       return fail(c, "invalid_key", "Check projectKey. It should be an active public key, starting with pk_.");
@@ -103,6 +128,20 @@ export function createApp({
     c.set("project", project);
     return next();
   });
+
+  const requireSecretKey = (scope: Scope) =>
+    createMiddleware<SecretEnv>(async (c, next) => {
+      // Only browsers send this header, and a key used there is visible to every visitor.
+      if (c.req.header("Origin") !== undefined) {
+        return fail(c, "origin_not_allowed", "Use a secret key on your server only. Replace this one if it was public.");
+      }
+      const key = bearerKey(c);
+      const found = key ? await findSecretKey(db, key) : undefined;
+      if (!found) return fail(c, "invalid_key", "Check secretKey. It should be an active secret key, starting with sk_.");
+      if (!found.scopes.includes(scope)) return fail(c, "missing_scope", `This key needs the ${scope} scope.`);
+      c.set("projectId", found.projectId);
+      return next();
+    });
 
   app.get("/v1/config", limitByIp(limits.configPerIp), requirePublicKey, (c) =>
     c.json<ConfigResponse>({ enabled: c.get("project").enabled }),
@@ -151,6 +190,25 @@ export function createApp({
     },
   );
 
+  app.get("/v1/reports", limitByIp(limits.listsPerIp), requireSecretKey("reports:read"), async (c) => {
+    const query = listQuerySchema.safeParse(c.req.query());
+    if (!query.success) {
+      const message = query.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
+      return fail(c, "invalid_request", message);
+    }
+    const page = await listReports(db, c.get("projectId"), query.data);
+    if (!page) return fail(c, "invalid_request", "cursor: must be the nextCursor of an earlier page");
+    c.header("Cache-Control", "no-store");
+    return c.json<ListReportsResponse>({
+      data: page.reports.map(({ screenshotToken, createdAt, ...report }) => ({
+        ...report,
+        screenshotUrl: screenshotToken && `${publicApiUrl}/v1/screenshots/${screenshotToken}`,
+        createdAt: createdAt.toISOString(),
+      })),
+      nextCursor: page.nextCursor,
+    });
+  });
+
   app.post("/v1/reports/:id/complete", limitByIp(limits.reportsPerIp), requirePublicKey, async (c) => {
     const found = await completeScreenshot(db, c.get("project").id, c.req.param("id"));
     return found ? c.body(null, 204) : fail(c, "not_found", "No report with this ID is waiting for a screenshot.");
@@ -194,6 +252,10 @@ export function createApp({
   });
 
   return app;
+}
+
+function bearerKey(c: Context): string | undefined {
+  return /^Bearer (\S+)$/.exec(c.req.header("Authorization") ?? "")?.[1];
 }
 
 function limitBody(maxSize: number) {

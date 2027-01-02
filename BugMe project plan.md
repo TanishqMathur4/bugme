@@ -114,8 +114,9 @@ widget.destroy();   // remove the UI and all listeners
 **Server SDK**
 
 ```ts
-const client = new BugMe({ secretKey: process.env.BUGME_SECRET_KEY });
+const client = new BugMe({ secretKey: process.env.BUGME_SECRET_KEY, apiUrl: "https://api.example.com" });
 const { data, nextCursor } = await client.reports.list({ status: "open" });
+for await (const report of client.reports.listAll()) { /* every page */ }
 ```
 
 **Endpoints**
@@ -149,6 +150,7 @@ Every error returns `code`, `message`, `docsUrl` and `requestId`. The message sa
 | --- | --- | --- |
 | `invalid_key` | 401 | Stop, warn in the console |
 | `origin_not_allowed` | 403 | Stop, name the origin to add |
+| `missing_scope` | 403 | Stop, name the scope the key needs |
 | `invalid_request` | 422 | Stop, name the bad field |
 | `rate_limited` | 429 | Wait for `Retry-After`, then retry |
 | `internal_error` | 500 | Retry with backoff, 3 attempts at most |
@@ -222,7 +224,7 @@ Each phase ends with something that works. Don’t start the next one until its 
 **Concepts:** ESM vs CommonJS, type definitions, semantic versioning, error design
 
 - [x] Build the script-tag file, ESM, CommonJS and type definitions with tsup
-- [ ] Build the server SDK with typed errors and automatic pagination
+- [x] Build the server SDK with typed errors and automatic pagination
 - [x] Fail the build if the initial widget bundle passes 15 KB gzipped
 - [x] Run Playwright in Chromium, Firefox and WebKit, including a page with a strict CSP
 - [ ] Publish to npm through Changesets, and host the script at a versioned URL such as `/v1/widget.js`

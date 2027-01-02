@@ -15,6 +15,7 @@ const reportLatency = new LatencyRecorder();
 const app = createApp({
   db,
   storage: createStorage(env.storage),
+  publicApiUrl: env.publicApiUrl,
   webhookSecret: env.webhookSecret,
   reportLatency,
   // The direct connection. Behind a proxy this is the proxy's address, so change it before deploying.

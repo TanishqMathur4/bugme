@@ -3,6 +3,7 @@ export const ERROR_STATUS = {
   invalid_key: 401,
   invalid_signature: 401,
   origin_not_allowed: 403,
+  missing_scope: 403,
   project_disabled: 403,
   not_found: 404,
   invalid_request: 422,
@@ -14,7 +15,7 @@ export type ErrorCode = keyof typeof ERROR_STATUS;
 
 export interface ErrorResponse {
   code: ErrorCode;
-  /** Says what to fix. Safe to show in the browser. */
+  /** Says what to fix. Never holds a secret. */
   message: string;
   /** Matches the `requestId` in the API logs. */
   requestId: string;
