@@ -26,7 +26,13 @@ docker compose up -d postgres s3
 pnpm dev   # stop the other Docker services first; they use the same ports
 ```
 
-`pnpm lint`, `pnpm typecheck`, `pnpm test` (needs the two services above), `pnpm build` and `pnpm test:e2e` (needs Google Chrome) also run in CI.
+`pnpm lint`, `pnpm typecheck`, `pnpm test` (needs the two services above), `pnpm build` and `pnpm test:e2e` also run in CI. The browser tests need Google Chrome, plus Firefox and WebKit:
+
+```sh
+pnpm --filter @bugme/e2e exec playwright install firefox webkit
+```
+
+To use one browser only, run `pnpm test:e2e --project chrome`. `pnpm build` fails if `widget.js` is over 15 KB gzipped.
 
 ## Closed issues
 
@@ -63,6 +69,6 @@ pnpm --filter @bugme/api s3:setup
 
 - `apps/api`: Hono API, the worker that files issues, and database migrations. Only the worker uses the GitHub credentials.
 - `apps/demo-site`: plain HTML page that breaks on purpose
-- `packages/widget`: browser widget: error capture, report form and sending
+- `packages/widget`: browser widget: error capture, report form and sending. Builds `widget.js` for script tags, and an npm package that is not published yet
 - `packages/shared`: request schema, types and error codes
 - `e2e`: browser tests

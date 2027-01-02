@@ -2,20 +2,39 @@
   "name": "@bugme/widget",
   "version": "0.0.0",
   "private": true,
-  "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
+  "description": "Bug report button for websites. Files GitHub issues with a screenshot, recent errors and browser details.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TanishqMathur4/bugme.git",
+    "directory": "packages/widget"
   },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/npm/index.d.ts",
+        "default": "./dist/npm/index.js"
+      },
+      "require": {
+        "types": "./dist/npm/index.d.cts",
+        "default": "./dist/npm/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "dev": "tsup --watch src --watch ../shared/src",
     "typecheck": "tsc -p tsconfig.json",
-    "build": "tsup"
+    "build": "tsup && node check-size.mjs"
   },
   "dependencies": {
-    "@bugme/shared": "workspace:*"
+    "html2canvas-pro": "^2.8.1"
   },
   "devDependencies": {
-    "html2canvas-pro": "^2.8.1",
+    "@bugme/shared": "workspace:*",
     "tsup": "^8.5.1"
   }
 }

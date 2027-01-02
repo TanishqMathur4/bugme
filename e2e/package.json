@@ -9,6 +9,8 @@
   },
   "devDependencies": {
     "@bugme/shared": "workspace:*",
-    "@playwright/test": "^1.66.1"
+    "@bugme/widget": "workspace:*",
+    "@playwright/test": "^1.66.1",
+    "esbuild": "^0.27.7"
   }
 }
