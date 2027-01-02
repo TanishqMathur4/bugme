@@ -29,6 +29,10 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, webkit]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -37,7 +41,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:e2e # uses the Chrome that comes with the runner
+      - if: matrix.browser != 'chrome' # the runner comes with Chrome
+        run: pnpm --filter @bugme/e2e exec playwright install --with-deps ${{ matrix.browser }}
+      - run: pnpm test:e2e --project ${{ matrix.browser }}
 
   docker:
     runs-on: ubuntu-latest

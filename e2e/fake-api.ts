@@ -2,7 +2,7 @@ import { createReportSchema, type CreateReportRequest } from "@bugme/shared";
 import { expect, type Page } from "@playwright/test";
 
 export const API = "http://localhost:8787";
-const STORAGE = "http://localhost:7070/test-bucket";
+export const STORAGE = "http://localhost:7070/test-bucket";
 const ANSWER_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*, Authorization" };
 
 interface FakeApi {

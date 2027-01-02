@@ -162,7 +162,7 @@ Each phase ends with something that works. Don’t start the next one until its 
 **Concepts:** discovery, scoping
 
 - [ ] Read the docs for Marker.io and Sentry’s feedback widget, and note what is clumsy to install or use
-- [ ] Check that the `@bugme` npm scope is free; if not, pick another scope and update the examples above
+- [x] Check that the `@bugme` npm scope is free; if not, pick another scope and update the examples above
 - [x] Create the pnpm workspace with strict TypeScript, linting and Vitest
 - [x] Add a GitHub Actions workflow that type-checks, tests and builds every pull request
 
@@ -221,10 +221,10 @@ Each phase ends with something that works. Don’t start the next one until its 
 
 **Concepts:** ESM vs CommonJS, type definitions, semantic versioning, error design
 
-- [ ] Build the script-tag file, ESM, CommonJS and type definitions with tsup
+- [x] Build the script-tag file, ESM, CommonJS and type definitions with tsup
 - [ ] Build the server SDK with typed errors and automatic pagination
-- [ ] Fail the build if the initial widget bundle passes 15 KB gzipped
-- [ ] Run Playwright in Chromium, Firefox and WebKit, including a page with a strict CSP
+- [x] Fail the build if the initial widget bundle passes 15 KB gzipped
+- [x] Run Playwright in Chromium, Firefox and WebKit, including a page with a strict CSP
 - [ ] Publish to npm through Changesets, and host the script at a versioned URL such as `/v1/widget.js`
 - [ ] Write the quickstart, CSP guide, troubleshooting page and deprecation policy
 

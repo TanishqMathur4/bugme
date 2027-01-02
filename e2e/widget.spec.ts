@@ -20,7 +20,7 @@ test("sends the message with errors and page details, without query strings", as
   const [sent] = reports;
   expect(sent?.message).toBe("Checkout is broken");
   expect(sent?.context?.url).toBe("http://localhost:5199/");
-  expect(sent?.context?.userAgent).toContain("Chrome");
+  expect(sent?.context?.userAgent).toBe(await page.evaluate(() => navigator.userAgent));
   expect(sent?.context?.viewport).toEqual(page.viewportSize());
   expect(sent?.context?.errors.map(({ type, message }) => [type, message])).toEqual([
     ["error", expect.stringContaining("TypeError")],
